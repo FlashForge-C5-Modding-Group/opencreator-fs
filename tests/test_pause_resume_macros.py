@@ -271,6 +271,18 @@ class FanBlastMacroTest(unittest.TestCase):
         self.assertEqual(render("_C5_RESUME_FAN_BLAST", make_printer()),
                          ["SET_FAN_SPEED FAN=fanM106 SPEED=1", "G4 P3000"])
 
+    def test_skipped_only_when_the_purge_wiped(self):
+        # Wipe off, or on but skipped by the pad check: the fan still runs.
+        # A Kalico without purge_wiped is the test above.
+        for wiped, expected in ((False, ["SET_FAN_SPEED FAN=fanM106 SPEED=1",
+                                         "G4 P3000"]),
+                                (True, [])):
+            with self.subTest(wiped=wiped):
+                printer = make_printer()
+                printer["creator5_toolchanger"]["purge_wiped"] = wiped
+                self.assertEqual(render("_C5_RESUME_FAN_BLAST", printer),
+                                 expected)
+
 
 if __name__ == "__main__":
     unittest.main()

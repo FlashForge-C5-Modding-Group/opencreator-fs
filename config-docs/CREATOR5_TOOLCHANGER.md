@@ -433,7 +433,8 @@ and runtime G-code offsets. Partial Z results are not kept if XY probing fails.
 
 Fluidd's Fans & Outputs panel shows the virtual output pins **flow_calibration**,
 **purge**, **purge_line**, **bed_leveling**, **bed_soak**, **clog_detection**,
-**lower_bed_on_end**, **park_carriage_on_end**, **quiet_mode**,
+**lower_bed_on_end**, **park_carriage_on_end**, **purge_wipe** (see Purge wipe),
+**quiet_mode**,
 **startup_tune**, and
 **print_start_tune** controls as on/off switches (plus **chamber_heat_fan_full** on the Pro,
 which keeps the chamber heater fan at 90% (`fan_speed`) instead of slowing it near the chamber target). They do not drive physical
@@ -556,7 +557,8 @@ motion pause, or if X/Y were lost, it homes X and Y with `G28 X Y`. That lowers
 the bed to Z10 first when it is higher, and the move back to the print raises it
 to the paused height again. It reheats at the purge spot and purges 20 mm
 (`variable_purge_length`, or `PURGE_LENGTH=`) at the height it is at. It then runs
-the part fan at full for 3 s, leaves through X/Y `prep_approach`
+the part fan at full for 3 s (skipped when that purge wiped on the pad, see Purge
+wipe), leaves through X/Y `prep_approach`
 (`C5_LEAVE_PURGE_BUCKET`), primes the purge's 5 mm retract, and restores the fan
 and the idle timeout. Last, it moves back to the print at `clear_travel_speed`
 (or `VELOCITY=`).
@@ -618,6 +620,148 @@ Creator 5 config; other AFC installations retain their defaults.
 The Klipper fork also omits AFC's buffer, button, hub, tip-forming, poop, and
 HTLF hardware modules. They are not loaded by this standalone profile. Restore
 the modules before configuring feeder hardware that needs them.
+
+## Purge wipe
+
+The **purge_wipe** switch (default off, `C5_MISC_PURGE_WIPE_ON`/`_OFF`,
+`purge_wipe_default` in `printer.creator5.cfg`) wipes the nozzle on a pad beside
+the purge spot after every `C5_TOOL_PURGE`: print start, filament load, runout
+continue and resume. It needs a wiper pad fixed to the frame next to the purge
+spot, such as the Creator 5 wiper mod at X265. Stock printers have none, so
+leave it off without one.
+
+**The whole pad and its mount must sit outside the bed's footprint (right of
+X262.5).** When printing, the bed comes up to nozzle height and hits anything
+mounted over it. The firmware only knows the two pad corners; it can't see the
+mount.
+
+After the purge and its 5 mm retract, the part fan runs at full for 3 s so the
+purged strand hardens and the pad can knock it off. Then the nozzle strokes over
+the pad, and the fan goes back to its speed. The wipe moves only X and Y: the
+pad is on the frame, so the bed height doesn't matter. Its only Z move: if the
+nozzle is less than 2 mm above the bed, the bed is lowered to Z2 first. It never
+raises the bed.
+
+The strokes cover the whole pad. Each one runs the full length of the long side
+(along X on a square pad), and each sits a little further across the short side,
+from one edge to the other. They start at the corner farther from the purge
+spot. The stroke count is always odd, so they end at the corner nearest it. Then
+the head goes back to the purge spot and leaves as it does after any purge.
+`C5_COOL_FOR_DOCK` is unchanged: it still uses the front wiper, which is on the
+bed and never used mid-print.
+
+The pad ships set for that wiper mod, as measured on our printer: X265.5 Y246 to
+X267 Y258.5, 25 strokes at 4500 mm/min, along Y from Y246 to Y258.5, stepping
+from X265.5 to X267.
+Coordinates are G-code X/Y, like `purge_x`/`purge_y`: the firmware adds each
+tool's offset.
+
+- `C5_PURGE_WIPE` shows the pad, the stroke count and speed, where a pad may
+  sit, and why it can't wipe if the pad fails the check below.
+- `C5_PURGE_WIPE X1= Y1= X2= Y2=` sets a different pad by two opposite corners,
+  in any order. `PASSES=` (1 to 25; an even number goes up by one) and `SPEED=`
+  (mm/min, 300 to 12000) change the strokes. The values are saved with
+  `SAVE_VARIABLE` in `c5_misc_variables.cfg` and read when Klippy starts.
+- `C5_PURGE_WIPE_TRACE` runs the whole trip slowly (600 mm/min) with no purge
+  and no fan, to watch where the strokes go. The nozzle may be cold. It needs a
+  tool attached and is refused during a print. It lowers the bed to `safe_z`
+  only if the bed is closer, goes to the purge spot, wipes, goes back to the
+  purge spot, then out to X/Y `prep_approach`. Run it after mounting or moving
+  a pad.
+
+The pad check runs when a pad is saved, when the switch turns on, and before
+every wipe. It refuses:
+- a pad under 2 mm on its long side or under 1 mm on its short side;
+- X outside 263 to 276: further left the head is over the bed, further right it
+  hits the back wall;
+- Y under 251, where the head hits the docked T3. The exception is Y246 or more
+  within X264 to 267, the wiper mod's strip. We checked it on our printer by
+  hand: X264, X265 and X266 from Y246 to Y257, and X267 from Y246 to Y258.5. A
+  pad there is reached straight down its X from Y251 and left the same way,
+  never across in front of T3;
+- a pad that any tool's Y offset would push past Y260, the end of the Y axis.
+  The shipped pad ends at Y258.5, so a tool more than 1.5 mm further back than
+  T0 is refused; set Y2 lower then;
+- a pad less than 3 mm from the purge spot, where it would catch the purge
+  strand;
+- any point of the trip, from the purge spot over the strokes, back to the
+  purge spot and out to X/Y `prep_approach`, outside the axis limits for any
+  tool.
+
+The X/Y window was measured on a Creator 5 by jogging, 0.5 mm in from where the
+head touches something. `purge_wipe_min_x`, `purge_wipe_max_x` and
+`purge_wipe_min_y` in `[creator5_toolchanger]` can narrow it but not widen it.
+A refused pad is not saved, and the switch won't turn on with a failing pad. If
+a saved pad fails later, for example after the tool offsets change, the purge
+still runs and the wipe is skipped with "Not wiping:" and the reason.
+
+`RESUME` skips its 3 s fan blast when the purge just wiped, because the wipe ran
+the fan itself. A wipe skipped by the check still gets the fan. Status fields:
+`purge_wipe_x1`, `purge_wipe_y1`, `purge_wipe_x2`, `purge_wipe_y2`,
+`purge_wipe_passes`, `purge_wipe_speed`, `purge_wipe_min_x`, `purge_wipe_max_x`,
+`purge_wipe_min_y`, and `purge_wiped` (true when the last `C5_TOOL_PURGE` wiped).
+
+### Set up and test your pad
+
+With the X265 wiper mod, the pad is already set: start at step 4.
+
+1. Mount the pad on the frame beside the purge spot. The pad and its mount must
+   sit fully right of X262.5.
+2. Find two opposite corners of the pad's wiping surface. Home, attach T0
+   (tool offsets are relative to T0, so its X/Y is the G-code X/Y), and jog the
+   cold nozzle in small steps over one corner. Note the X and Y that Fluidd
+   shows, then do the same for the opposite corner. Stay at Y251 or more unless
+   the head is within X264 to 267: under Y251 it hits the docked T3.
+3. Save the pad: `C5_PURGE_WIPE X1=<x> Y1=<y> X2=<x> Y2=<y>`. If the pad check
+   refuses it, the reply says why, and `C5_PURGE_WIPE` shows where a pad may sit.
+4. Cold check: with a tool attached, run `C5_PURGE_WIPE_TRACE` and watch it.
+   The strokes should stay on the pad, and the head should end at X/Y
+   `prep_approach` (X250 Y250). Keep a hand on the emergency stop the first time.
+5. Turn the wipe on: `C5_MISC_PURGE_WIPE_ON`.
+6. Hot check: `C5_AUTO_NOZZLE_Z T=0 HOTEND=220` heats T0 and sets its nozzle
+   Z, then `C5_TOOL_PURGE LENGTH=20` purges 20 mm. You should see the purge,
+   3 s of full fan, the strokes on the pad, the head back at the purge spot,
+   then the fan back to its speed.
+   `C5_LEAVE_PURGE_BUCKET` takes the head back out to X250 Y250.
+7. If the strokes miss the pad or don't clean the nozzle, change the corners,
+   `PASSES=` or `SPEED=` with `C5_PURGE_WIPE`, and repeat from step 4.
+
+### Purge wipe commands
+
+| Command | What it does |
+|---|---|
+| `C5_MISC_PURGE_WIPE_ON` | Turns the wipe on. Refused while the pad fails the pad check; the reply says why. In Fluidd's "On / Off" group. |
+| `C5_MISC_PURGE_WIPE_OFF` | Turns it off. `C5_TOOL_PURGE` then works exactly as it did before the wipe existed. |
+| `C5_MISC` | Lists every misc switch, including purge wipe ON or OFF. |
+| `C5_PURGE_WIPE` | Shows the pad, the stroke count and speed, and where a pad may sit. If the pad fails the check, it adds "Not wiping:" and the reason. |
+| `C5_PURGE_WIPE X1= Y1= X2= Y2=` | Sets and saves a new pad by two opposite corners. |
+| `C5_PURGE_WIPE PASSES= SPEED=` | Sets and saves the stroke count (1 to 25, odd) and the stroke speed (mm/min, 300 to 12000). Either one alone works. |
+| `C5_PURGE_WIPE_TRACE` | Runs the whole wipe trip slowly, with no purge and no fan. The nozzle may be cold. Needs a tool attached; refused during a print. |
+| `C5_AUTO_NOZZLE_Z T=<tool> HOTEND=<°C>` | Heats a tool and sets its nozzle Z: the setup for a test purge. |
+| `C5_TOOL_PURGE LENGTH=<mm>` | Purges at the purge spot. With the wipe on, then the fan, the strokes, and back to the purge spot. |
+| `C5_LEAVE_PURGE_BUCKET` | Takes the head from the purge spot out to X/Y `prep_approach`. |
+
+### Debugging the wipe
+
+- **The wipe didn't run.** `C5_MISC` shows whether it is on. If it is, look in
+  the console for "Not wiping:" right after the purge; `C5_PURGE_WIPE` prints
+  the same reason. The usual cause is a pad that no longer passes the check, for
+  example after the tool offsets changed.
+- **Not sure where the strokes go.** Run `C5_PURGE_WIPE_TRACE` with the nozzle
+  cold and watch. It follows the same path as the real wipe, only slower.
+- **Check one spot by hand.** Send `G90` first, so the numbers are positions
+  and not distances: in relative mode, `G1 X250` adds 250 to where the head is
+  and fails with "Move out of range". Then go there slowly, for example
+  `G1 X265.5 Y251 F600`, and do the last few mm at `F60` (1 mm/s). `M400` then
+  `M114` shows where the head is. Stay at Y251 or more unless the head is within
+  X264 to 267.
+- **Rule the wipe out.** `C5_MISC_PURGE_WIPE_OFF` puts the purge back exactly as
+  it was. If the problem stays, it isn't the wipe.
+- **After a pause and resume.** The status field `purge_wiped` is true when the
+  last `C5_TOOL_PURGE` wiped; `RESUME` then skips its 3 s fan blast. Macros read
+  it as `printer.creator5_toolchanger.purge_wiped`.
+- **Back to the shipped pad.**
+  `C5_PURGE_WIPE X1=265.5 Y1=246 X2=267 Y2=258.5 PASSES=25 SPEED=4500`.
 
 ## Nozzle Z during a print
 
