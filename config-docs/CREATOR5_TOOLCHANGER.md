@@ -411,17 +411,21 @@ calibration uses to confirm it is removed: the pin heights at
 than `plate_check_min_delta`. It travels between the probe points at
 `plate_check_travel_speed` (default 100 mm/s). A missing plate stops the print before anything
 heats. Pass `BUILDPLATE_CHECK=0` to skip it for one job. With all heads parked, it homes normally,
-selects only the requested `TOOL` or listed `TOOLS` through `AFC_SELECT_TOOL`,
-heats each selected tool,
+selects the requested `TOOL`, every listed `TOOLS` and every `USED_TOOLS`
+tool through `AFC_SELECT_TOOL` in turn, heats each one,
 optionally runs the `C5_FLOW_STROKES` bucket flow check, then runs
 `C5_TOOL_PURGE` at the configured bucket at X276.5/Y260 before cooldown at
-X266.5/Y13.8. Only prepared tools need filament and fitted nozzles. To
+X266.5/Y13.8. Only prepared tools need filament and fitted nozzles: a used
+tool with no filament at its tool-start switch cancels the print before
+anything heats. To
 prepare multiple tools at startup, pass an explicit list such as
 `C5_PRINT_START TOOL=3 TOOLS=1,3 BED=60 HOTEND=220`; the selected `TOOL`
 must be in `TOOLS`. By default each listed tool uses `HOTEND`; pass
 `HOTEND0` through `HOTEND3` when their materials need different temperatures.
-Automatic virtual-SD startup physically prepares only the initial tool;
-its MPC material setup covers all four tools independently. Both
+Automatic virtual-SD startup prepares every tool the file uses: the initial
+tool from `TOOL`, the others from `USED_TOOLS`, each at its own first-layer
+temperature (`HOTEND0=`–`HOTEND3=`). Its MPC material setup covers all four
+tools independently. Both
 bucket-bound moves approach
 through X250/Y250; cooldown leaves through that waypoint. The purge command checks that a
 tool is physically attached and its hotend permits extrusion, then activates
