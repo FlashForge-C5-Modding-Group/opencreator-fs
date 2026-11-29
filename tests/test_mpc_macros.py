@@ -530,6 +530,100 @@ class PrintStartUsedToolsTests(unittest.TestCase):
         self.assertEqual(out.count("C5_TOOL_PURGE"), 1)
 
 
+class PrintStartFreshFilamentTests(unittest.TestCase):
+    """Filament pushed into a tool without a load (AFC's need_purge)."""
+
+    def printer(self, purge=0, flow=0, marked=(), length=80,
+                clear_command=True, status=True):
+        printer = PrintStartUsedToolsTests().printer()
+        printer["output_pin purge"] = {"value": float(purge)}
+        printer["output_pin flow_calibration"] = {"value": float(flow)}
+        if status:
+            printer["creator5_toolchanger"]["need_purge"] = [
+                index in marked for index in range(4)]
+        printer["gcode_macro C5_LOAD_FILAMENT"] = {"auto_load_filament": length}
+        printer["gcode"] = {"commands": (
+            {"C5_CLEAR_NEED_PURGE": {}} if clear_command else {})}
+        return printer
+
+    def prime(self, printer, used="0,1"):
+        out = steps(render_print_start(printer, {
+            "TOOL": used[0], "HOTEND": "220", "USED_TOOLS": used}))
+        return out[:out.index("BED_MESH_CALIBRATE ADAPTIVE=1")]
+
+    def selects(self, prime):
+        return [line for line in prime if line.startswith("AFC_SELECT_TOOL")]
+
+    def test_purge_off_purges_only_the_new_filament_tool(self):
+        prime = self.prime(self.printer(marked=(1,)))
+        self.assertEqual(self.selects(prime), ["AFC_SELECT_TOOL TOOL=extruder1"])
+        self.assertNotIn("C5_TOOL_PURGE", prime)
+        purge = prime.index("C5_TOOL_PURGE LENGTH=80.0")
+        self.assertEqual(prime[purge - 1],
+                         'RESPOND MSG="T1: new filament, purging 80 mm"')
+        self.assertEqual(prime[purge + 1:purge + 3],
+                         ["C5_CLEAR_NEED_PURGE T=1", "C5_LEAVE_PURGE_BUCKET"])
+
+    def test_purge_off_and_nothing_new_skips_the_bucket(self):
+        prime = self.prime(self.printer())
+        self.assertEqual(self.selects(prime), [])
+        self.assertFalse([line for line in prime if "PURGE" in line])
+
+    def test_purge_on_new_filament_purges_the_load_amount_instead(self):
+        prime = self.prime(self.printer(purge=1, marked=(1,)))
+        self.assertEqual(self.selects(prime), ["AFC_SELECT_TOOL TOOL=extruder",
+                                               "AFC_SELECT_TOOL TOOL=extruder1"])
+        purges = [line for line in prime if line.startswith("C5_TOOL_PURGE")]
+        self.assertEqual(purges, ["C5_TOOL_PURGE", "C5_TOOL_PURGE LENGTH=80.0"])
+        self.assertEqual([line for line in prime if "NEED_PURGE" in line],
+                         ["C5_CLEAR_NEED_PURGE T=1"])
+
+    def test_mixed_tools_clear_only_the_marked_ones(self):
+        prime = self.prime(self.printer(purge=1, marked=(0, 3)), used="0,1,2,3")
+        self.assertEqual(
+            [line for line in prime if line.startswith("C5_TOOL_PURGE")],
+            ["C5_TOOL_PURGE LENGTH=80.0", "C5_TOOL_PURGE", "C5_TOOL_PURGE",
+             "C5_TOOL_PURGE LENGTH=80.0"])
+        self.assertEqual([line for line in prime if "NEED_PURGE" in line],
+                         ["C5_CLEAR_NEED_PURGE T=0", "C5_CLEAR_NEED_PURGE T=3"])
+
+    def test_a_marked_tool_the_print_does_not_use_is_left_alone(self):
+        prime = self.prime(self.printer(marked=(2,)))
+        self.assertEqual(self.selects(prime), [])
+        self.assertNotIn("C5_CLEAR_NEED_PURGE T=2", prime)
+
+    def test_length_follows_the_load_variable(self):
+        prime = self.prime(self.printer(marked=(0,), length=120))
+        self.assertIn('RESPOND MSG="T0: new filament, purging 120 mm"', prime)
+        self.assertIn("C5_TOOL_PURGE LENGTH=120.0", prime)
+
+    def test_flow_check_runs_before_the_new_filament_purge(self):
+        prime = self.prime(self.printer(flow=1, marked=(1,)))
+        self.assertLess(
+            max(i for i, line in enumerate(prime)
+                if line == "C5_FLOW_CALIBRATION"),
+            prime.index("C5_TOOL_PURGE LENGTH=80.0"))
+        # T0 only runs the flow check
+        self.assertEqual(prime.count("C5_FLOW_CALIBRATION"), 2)
+        self.assertEqual(
+            [line for line in prime if line.startswith("C5_TOOL_PURGE")],
+            ["C5_TOOL_PURGE LENGTH=80.0"])
+
+    def test_older_kalico_keeps_todays_behaviour(self):
+        # No need_purge in the status: nothing counts as new
+        for purge in (0, 1):
+            with self.subTest(purge=purge):
+                prime = self.prime(self.printer(purge=purge, status=False))
+                self.assertEqual(prime.count("C5_TOOL_PURGE"), 2 * purge)
+                self.assertFalse([line for line in prime
+                                  if "NEED_PURGE" in line or "LENGTH=" in line])
+
+    def test_without_the_clear_command_it_still_purges(self):
+        prime = self.prime(self.printer(marked=(1,), clear_command=False))
+        self.assertIn("C5_TOOL_PURGE LENGTH=80.0", prime)
+        self.assertNotIn("C5_CLEAR_NEED_PURGE T=1", prime)
+
+
 class PrintStartPlateCheckTests(unittest.TestCase):
 
     def start(self, params):

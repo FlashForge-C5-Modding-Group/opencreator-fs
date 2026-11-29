@@ -447,7 +447,8 @@ MCU pins. Flow and purge start on by default
 (`flow_calibration_default` and `purge_default` in `printer.creator5.cfg`)
 and control the next print. Turning purge off skips preparation
 purges; if flow calibration is also off, the used-tool preparation loop is
-skipped entirely. The purge line in front of the print has its own switch,
+skipped entirely, except for a tool with new filament that wasn't loaded
+(see "New filament at print start"). The purge line in front of the print has its own switch,
 **purge_line** (default on, `purge_line_default`), toggled with
 `C5_MISC_PURGE_LINE_ON`/`C5_MISC_PURGE_LINE_OFF` or per job with
 `C5_PRINT_START ... PURGE_LINE=0`. **purge_line_all_tools** (default off,
@@ -587,9 +588,30 @@ AFC's `custom_tool_swap` and `custom_unselect` entries route
 physical changes into the Klippy safety coordinator. `custom_tool_swap` goes
 through `_OC_TOOL_SWAP`, which adds the notower bucket purge, see
 [CREATOR5_NOTOWER.md](CREATOR5_NOTOWER.md). AFC's
-`enable_standalone_purge` is disabled to avoid a second purge. The stock
+`enable_standalone_purge` is on for each tool, but AFC purges nothing itself
+(`poop` is off). It only marks new filament: when filament is pushed into a
+tool without a load, AFC sets that lane's `need_purge`, and print start
+purges it (see "New filament at print start" below). The stock
 filament presence pins belong to AFC; the filament motion encoders remain
 in `printer.filament.cfg`.
+
+**New filament at print start.** Filament put into a tool by hand, without a
+load (the Load button, `TOOL_LOAD`, `CHANGE_TOOL`, `C5_LOAD_FILAMENT` or the
+Load menu), hasn't been pushed through the nozzle. AFC sees it go in at the
+tool-start switch and marks the lane (`need_purge`, kept in `AFC.var` across
+restarts). The mark is only set while AFC is ready and that tool isn't
+printing, so a restart with filament already in doesn't mark anything.
+`creator5_toolchanger` reports the marks as `need_purge` (one per tool) in
+its status. At print start, each used tool that is marked goes to the bucket
+even when flow calibration and purge are both off, and purges the length a
+load purges: `variable_auto_load_filament` of `C5_LOAD_FILAMENT` in
+`printer.filament.cfg` (80 mm). With purge on, a marked tool purges that
+length instead of `purge_length`. The console shows a line such as
+`T1: new filament, purging 80 mm`. After the purge, `C5_CLEAR_NEED_PURGE
+T=<0-3>` clears the mark. A finished load clears it too (the load's Yes
+confirm, a feed while paused, and the runout Load), so a tool loaded through
+AFC gets no extra purge. Changing the material or colour in AFC without new
+filament isn't detected.
 
 The Creator 5 AFC profile disables the unused TD-1 reader check,
 virtual-lane filament-weight timer, feeder quiet-mode switch, and AFC macro
