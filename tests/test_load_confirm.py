@@ -18,8 +18,10 @@ def render(macro, printer=None, **params):
 
 
 def idle(active=None):
-    return {"print_stats": {"state": "standby"}, "pause_resume": {"is_paused": False},
-            "creator5_toolchanger": {"sensor_error": None, "active_tool": active}}
+    printer = {"print_stats": {"state": "standby"}, "pause_resume": {"is_paused": False},
+               "creator5_toolchanger": {"sensor_error": None, "active_tool": active}}
+    printer.update({"AFC_extruder extruder%d" % i: {} for i in range(4)})
+    return printer
 
 
 def queue_value(lines):
@@ -78,7 +80,7 @@ class LoadQueueTest(unittest.TestCase):
         self.assertEqual(render("_C5_LOAD_NEXT", printer), [])
 
     def test_selected_tool_keeps_queue(self):
-        lines = render("C5_LOAD_SELECTED_TOOL", TOOL="3", TEMP="255", LENGTH="20")
+        lines = render("C5_LOAD_SELECTED_TOOL", idle(), TOOL="3", TEMP="255", LENGTH="20")
         self.assertTrue(lines[-1].endswith("QUEUED=1"))
 
 
