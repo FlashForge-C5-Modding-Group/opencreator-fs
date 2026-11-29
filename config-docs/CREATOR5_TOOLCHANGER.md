@@ -627,8 +627,9 @@ The **purge_wipe** switch (default off, `C5_MISC_PURGE_WIPE_ON`/`_OFF`,
 `purge_wipe_default` in `printer.creator5.cfg`) wipes the nozzle on a pad beside
 the purge spot after every `C5_TOOL_PURGE`: print start, filament load, runout
 continue and resume. It needs a wiper pad fixed to the frame next to the purge
-spot, such as the Creator 5 wiper mod at X265. Stock printers have none, so
-leave it off without one.
+spot, such as the Creator 5 wiper mod at X265
+([OC Purge Bin with Wiper](https://makerworld.com/en/models/3706096-oc-purge-bin-with-wiper-for-creator5)
+on MakerWorld). Stock printers have none, so leave it off without one.
 
 **The whole pad and its mount must sit outside the bed's footprint (right of
 X262.5).** When printing, the bed comes up to nozzle height and hits anything
@@ -703,7 +704,8 @@ the fan itself. A wipe skipped by the check still gets the fan. Status fields:
 
 ### Set up and test your pad
 
-With the X265 wiper mod, the pad is already set: start at step 4.
+With the X265 wiper mod, fit it as its MakerWorld page shows, with the bin
+flush on its clip. The pad is already set: start at step 4.
 
 1. Mount the pad on the frame beside the purge spot. The pad and its mount must
    sit fully right of X262.5.
