@@ -10,8 +10,8 @@ CONFIG = ROOT / "config"
 MENUS = CONFIG / "printer.macro.cfg"
 SCREENS = (CONFIG / "grumpyscreen.cfg", ROOT / "grumpyscreen" / "grumpyscreen.cfg")
 # Commands that come from Python modules rather than gcode_macro sections, and
-# OC_PLUGINS, which oc-plugin sync writes into config/plugins/ on the printer.
-NATIVE = {"DOCK_EXISTING_TOOL", "C5_BED_SOAK", "OC_PLUGINS"}
+# OC_PLUGINS/OC_PLUGIN_MARKET, which oc-plugin sync writes into config/plugins/ on the printer.
+NATIVE = {"DOCK_EXISTING_TOOL", "C5_BED_SOAK", "OC_PLUGINS", "OC_PLUGIN_MARKET"}
 
 
 def all_macros():
@@ -35,9 +35,11 @@ def raise_error(msg):
     raise Raised(msg)
 
 
-def printer(pins=None, state="standby", homed="xyz", saved=None):
+def printer(pins=None, state="standby", homed="xyz", saved=None, load_temps=(255., 240., 0., 215.)):
     p = {"print_stats": {"state": state}, "toolhead": {"homed_axes": homed},
          "save_variables": {"variables": saved or {}}}
+    for t, temp in enumerate(load_temps):
+        p["AFC_extruder extruder%d" % t] = {"load_temp": temp}
     for pin, value in (pins or {}).items():
         p["output_pin " + pin] = {"value": value}
     return p
@@ -94,8 +96,18 @@ class MenusTest(unittest.TestCase):
 
     def test_load_menu_passes_temperature(self):
         lines = run("LOAD_MENU", printer(), TEMP="250")
-        self.assertIn('RESPOND TYPE=command MSG="action:prompt_button T2|_LOAD_PICK T=2 TEMP=250|primary"', lines)
-        self.assertIn("C5_LOAD_FILAMENT TOOL=3 TEMP=220", run("_LOAD_PICK", printer(), T="3"))
+        self.assertIn('RESPOND TYPE=command MSG="action:prompt_button T2 250°C|_LOAD_PICK T=2 TEMP=250|primary"', lines)
+        self.assertIn("C5_LOAD_FILAMENT TOOL=3 TEMP=250", run("_LOAD_PICK", printer(), T="3", TEMP="250"))
+
+    def test_load_menu_uses_each_tools_afc_temperature(self):
+        lines = run("LOAD_MENU", printer())
+        # T2 has no usable AFC temperature, so it shows C5_LOAD_FILAMENT's 220 fallback
+        for t, temp in enumerate((255, 240, 220, 215)):
+            self.assertIn('RESPOND TYPE=command MSG="action:prompt_button T%d %d°C|_LOAD_PICK T=%d|primary"'
+                          % (t, temp, t), lines)
+        self.assertEqual(run("_LOAD_PICK", printer(), T="3"), ['RESPOND TYPE=command MSG="action:prompt_end"',
+                                                               "C5_LOAD_FILAMENT TOOL=3"])
+        self.assertEqual(run("LOAD_MENU", printer(homed="")), ["_MENU_NEED_HOME MENU=LOAD_MENU"])
 
     def test_calibration_menus_refuse_while_printing(self):
         for name in ("SHAPER_MENU", "SHAPER_GRAPH_MENU", "VFA_MENU", "VFA_GRAPH_MENU", "LEVEL_SAVE_MENU",

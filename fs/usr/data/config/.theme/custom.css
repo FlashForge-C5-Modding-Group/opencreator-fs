@@ -1,0 +1,29 @@
+/* OpenCreator theme for Mainsail: the Fluidd theme, so both stay one theme,
+   plus Mainsail's own panel headers and side menu. Mainsail takes its logo
+   from sidebar-logo.svg next to this file. */
+@import url("../.fluidd-theme/custom.css");
+
+/* ---------- panels ---------- */
+
+.theme--dark .v-card.panel > .panel-toolbar.v-toolbar {
+  background: var(--oc-surface-2) !important;
+  border-bottom: 1px solid var(--oc-line);
+  box-shadow: none !important;
+}
+
+/* ---------- side menu ---------- */
+
+.theme--dark.v-navigation-drawer .v-navigation-drawer__image {
+  display: none;
+}
+/* The theme's lighter list surface is for menus and dialogs, not the side menu */
+.theme--dark.v-navigation-drawer .v-list {
+  background-color: transparent !important;
+}
+.theme--dark.v-navigation-drawer .active-nav-item {
+  border-right-color: var(--oc-accent) !important;
+  background: color-mix(in srgb, var(--oc-accent) 14%, transparent);
+}
+.theme--dark.v-navigation-drawer .active-nav-item .v-icon {
+  color: var(--oc-accent) !important;
+}

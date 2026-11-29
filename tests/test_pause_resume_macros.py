@@ -8,6 +8,11 @@ import jinja2
 
 CONFIG = pathlib.Path(__file__).resolve().parents[1] / "fs" / "usr" / "data" / "config" / "mainsail.cfg"
 
+# PAUSE and RESUME go to the purge spot at notower's travel speed and accel
+TRIP = "C5_MOVE_TO_PURGE_BUCKET SPEED=300 ACCEL=20000"
+# RESUME leaves the bucket along X (C5_LEAVE_PURGE_BUCKET), then to prep_approach
+LEAVE = "G1 X250.000 Y250.000 F36000.0"
+
 PAUSED_STATE = {"reason": "", "tool": 1, "temps": [0., 220., 0., 150.], "fan": .5,
                 "x": 120., "y": 100.}
 
@@ -52,6 +57,7 @@ def make_printer(paused=False, homed="xyz", tool=1, x=120., sensor_error=None,
         "gcode_move": {"gcode_position": {"x": x, "y": 100., "z": z},
                        "homing_origin": {"z": 1.5}},
         "fan_generic fanM106": {"speed": fan},
+        "gcode_macro _OC_NOTOWER": {"travel_speed": 300, "travel_accel": 20000},
         "configfile": {"settings": {
             "printer": {"max_z_velocity": 20.},
             "afc": {"z_hop": .4},
@@ -69,6 +75,10 @@ def saved_state(lines):
     return ast.literal_eval(re.search(r'VALUE="(.*)"', line).group(1))
 
 
+def trips(lines):
+    return [line for line in lines if line.startswith(TRIP)]
+
+
 def z_moves(lines):
     return [line for line in lines if line.startswith("G1") and "Z" in line]
 
@@ -81,7 +91,7 @@ class PauseMacroTest(unittest.TestCase):
         for line in ("PAUSE_BASE", retract, "M107", "SET_IDLE_TIMEOUT TIMEOUT=36000",
                      "SET_HEATER_TEMPERATURE HEATER=extruder1 TARGET=40",
                      "SET_HEATER_TEMPERATURE HEATER=extruder3 TARGET=40",
-                     "C5_MOVE_TO_PURGE_BUCKET",
+                     TRIP,
                      "SET_GCODE_VARIABLE MACRO=RESUME VARIABLE=parked VALUE=True"):
             self.assertIn(line, lines)
         # Cold tools stay cold
@@ -89,12 +99,12 @@ class PauseMacroTest(unittest.TestCase):
         # Saved before PAUSE_BASE, retract before cooling, cooling before the park
         self.assertLess(lines.index("PAUSE_BASE"), lines.index(retract))
         self.assertLess(lines.index(retract), lines.index("M107"))
-        self.assertLess(lines.index("M107"), lines.index("C5_MOVE_TO_PURGE_BUCKET"))
+        self.assertLess(lines.index("M107"), lines.index(TRIP))
         # Paused at Z5.0, AFC's 0.4 mm hop already done: down to 2 mm below
         lower = "G1 Z7.000 F1200.0"
         self.assertEqual(z_moves(lines), [lower])
         self.assertLess(lines.index(retract), lines.index(lower))
-        self.assertLess(lines.index(lower), lines.index("C5_MOVE_TO_PURGE_BUCKET"))
+        self.assertLess(lines.index(lower), lines.index(TRIP))
 
     def test_without_afc_hop_still_goes_down_2_mm(self):
         printer = make_printer()
@@ -116,7 +126,7 @@ class PauseMacroTest(unittest.TestCase):
         lines = render("PAUSE", make_printer(), {"REASON": "motion"})
         self.assertIn("M107", lines)
         self.assertIn("SET_HEATER_TEMPERATURE HEATER=extruder1 TARGET=40", lines)
-        self.assertNotIn("C5_MOVE_TO_PURGE_BUCKET", lines)
+        self.assertFalse(trips(lines))
         self.assertIn('RESPOND MSG="Paused in place: skipped steps, X/Y not trusted"', lines)
 
     def test_park_is_skipped_when_it_is_not_safe(self):
@@ -130,7 +140,7 @@ class PauseMacroTest(unittest.TestCase):
         for why, kwargs in cases.items():
             with self.subTest(why=why):
                 lines = render("PAUSE", make_printer(**kwargs))
-                self.assertNotIn("C5_MOVE_TO_PURGE_BUCKET", lines)
+                self.assertFalse(trips(lines))
                 self.assertIn('RESPOND MSG="Paused in place: %s"' % why, lines)
                 self.assertIn("M107", lines)
 
@@ -151,7 +161,7 @@ class PauseMacroTest(unittest.TestCase):
         self.assertEqual(z_moves(lines), [lower])
         # After the retract, before the park
         self.assertLess(lines.index("G1 E-2.0 F2100"), lines.index(lower))
-        self.assertLess(lines.index(lower), lines.index("C5_MOVE_TO_PURGE_BUCKET"))
+        self.assertLess(lines.index(lower), lines.index(TRIP))
         self.assertLess(lines.index("G90"), lines.index(lower))
         self.assertIn("RESTORE_GCODE_STATE NAME=C5_PAUSE_CLEAR MOVE=0", lines)
 
@@ -195,6 +205,7 @@ class ResumeMacroTest(unittest.TestCase):
             "C5_TOOL_PURGE LENGTH=20.0",
             "_C5_RESUME_FAN_BLAST",
             "C5_LEAVE_PURGE_BUCKET",
+            LEAVE,
             "G1 E5.0 F300",
             "SET_FAN_SPEED FAN=fanM106 SPEED=0.5",
             "SET_IDLE_TIMEOUT TIMEOUT=600.0",
@@ -204,7 +215,7 @@ class ResumeMacroTest(unittest.TestCase):
         ]
         self.assertEqual([line for line in lines if line in expected], expected)
         self.assertNotIn("G28 X Y", lines)
-        self.assertNotIn("C5_MOVE_TO_PURGE_BUCKET", lines)
+        self.assertFalse(trips(lines))
         self.assertNotIn("HEATER=extruder TARGET", " ".join(lines))
         self.assertEqual(z_moves(lines), [])
 
@@ -222,29 +233,30 @@ class ResumeMacroTest(unittest.TestCase):
 
     def test_motion_pause_rehomes_xy_and_reheats_at_the_bucket(self):
         lines = self.resume(state={"reason": "motion"}, parked=False)
-        self.assertLess(lines.index("G28 X Y"), lines.index("C5_MOVE_TO_PURGE_BUCKET"))
-        self.assertLess(lines.index("C5_MOVE_TO_PURGE_BUCKET"),
+        self.assertLess(lines.index("G28 X Y"), lines.index(TRIP))
+        self.assertLess(lines.index(TRIP),
                         lines.index("SET_HEATER_TEMPERATURE HEATER=extruder1 TARGET=220.0"))
 
     def test_lost_xy_rehomes_then_goes_back_to_the_bucket(self):
         lines = self.resume(homed="z")
-        self.assertLess(lines.index("G28 X Y"), lines.index("C5_MOVE_TO_PURGE_BUCKET"))
+        self.assertLess(lines.index("G28 X Y"), lines.index(TRIP))
 
     def test_unparked_pause_moves_to_the_bucket_before_reheating(self):
         lines = self.resume(parked=False)
         self.assertNotIn("G28 X Y", lines)
-        self.assertLess(lines.index("C5_MOVE_TO_PURGE_BUCKET"),
+        self.assertLess(lines.index(TRIP),
                         lines.index("SET_HEATER_TEMPERATURE HEATER=extruder1 TARGET=220.0"))
 
     def test_runout_resume_purges_the_load_length_where_runout_left_it(self):
         lines = self.resume({"PURGE_LENGTH": "120", "PURGE_SPEED": "8"},
                             state={"reason": "runout"}, parked=False)
         self.assertIn("C5_TOOL_PURGE LENGTH=120.0 SPEED=8.0", lines)
-        self.assertNotIn("C5_MOVE_TO_PURGE_BUCKET", lines)
+        self.assertFalse(trips(lines))
 
     def test_by_layer_resume_goes_straight_back(self):
-        self.assertFalse([line for line in self.resume()
-                          if line.startswith("G1 X")])
+        # Only the way out of the bucket: RESUME_BASE takes it from there
+        self.assertEqual([line for line in self.resume()
+                          if line.startswith("G1 X")], [LEAVE])
 
     def test_by_object_crosses_at_the_clear_height_before_lowering(self):
         lines = self.resume(by_object=True, max_z=30.2)
