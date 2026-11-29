@@ -137,6 +137,15 @@
       "description": "Automatically manages printer and system log files on Flashforge Creator 5. Runs daily through the OpenCreator Plugin Manager, clears active log files only when they exceed 50 MiB, and deletes rotated logs. Supports SOC and Tunneled modes.",
       "url": "https://github.com/pappicio/printer-log-cleaner.git",
       "note": "Cleanup runs once per calendar day. Manual plugin restart always forces cleanup, regardless of the daily execution marker. Runtime logs are stored in /tmp."
+    },
+    {
+      "id": "opencreator-macro-importer",
+      "name": "OpenCreator Macro Importer",
+      "official": false,
+      "author": "pappicio",
+      "description": "Automatically discovers Klipper macros through Moonraker and organizes them into categorized macro groups for Fluidd and Mainsail. Supports automatic macro synchronization, Fluidd-to-Mainsail conversion, VDS dryer macros, and dedicated categories for AFC, Calibrations, Filament, Toolhead, Motors, Timelapse, MIDI, System and more.",
+      "url": "https://github.com/pappicio/opencreator_macro_importer.git",
+      "note": "Monitors Fluidd's macros.json every 10 seconds and automatically synchronizes macro changes. Creates backups before updating macro data. Includes independent monitoring baselines and supports forced synchronization on manual plugin restart."
     }
   ]
 }
