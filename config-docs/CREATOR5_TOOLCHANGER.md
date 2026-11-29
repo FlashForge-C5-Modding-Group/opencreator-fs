@@ -652,7 +652,7 @@ the head goes back to the purge spot and leaves as it does after any purge.
 bed and never used mid-print.
 
 The pad ships set for that wiper mod, as measured on our printer: X265.5 Y246 to
-X267 Y258.5, 25 strokes at 4500 mm/min, along Y from Y246 to Y258.5, stepping
+X267 Y258, 25 strokes at 4500 mm/min, along Y from Y246 to Y258, stepping
 from X265.5 to X267.
 Coordinates are G-code X/Y, like `purge_x`/`purge_y`: the firmware adds each
 tool's offset.
@@ -681,7 +681,7 @@ every wipe. It refuses:
   pad there is reached straight down its X from Y251 and left the same way,
   never across in front of T3;
 - a pad that any tool's Y offset would push past Y260, the end of the Y axis.
-  The shipped pad ends at Y258.5, so a tool more than 1.5 mm further back than
+  The shipped pad ends at Y258, so a tool more than 2 mm further back than
   T0 is refused; set Y2 lower then;
 - a pad less than 3 mm from the purge spot, where it would catch the purge
   strand;
@@ -763,7 +763,7 @@ flush on its clip. The pad is already set: start at step 4.
   last `C5_TOOL_PURGE` wiped; `RESUME` then skips its 3 s fan blast. Macros read
   it as `printer.creator5_toolchanger.purge_wiped`.
 - **Back to the shipped pad.**
-  `C5_PURGE_WIPE X1=265.5 Y1=246 X2=267 Y2=258.5 PASSES=25 SPEED=4500`.
+  `C5_PURGE_WIPE X1=265.5 Y1=246 X2=267 Y2=258 PASSES=25 SPEED=4500`.
 
 ## Nozzle Z during a print
 
