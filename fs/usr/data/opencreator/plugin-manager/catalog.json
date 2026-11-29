@@ -128,6 +128,15 @@
       "description": "Multi-provider notification plugin for FlashForge Creator 5, powered by the Apprise notification engine. Supports Discord, Email (SMTP), Google Chat, Gotify, Matrix, Mattermost, Microsoft Teams, ntfy, Pushover, Slack, and Telegram. Features configurable notification services, Klipper macro monitoring, custom macros, and a web-based configuration interface.",
       "url": "https://github.com/pappicio/opencreator_notifier.git",
       "note": "Notifications and printer monitoring are active only when the printer is running in SOC mode and the service is enabled. The web interface remains accessible in both SOC and Tunneled modes. Use it at your own risk."
-}
+    },
+    {
+      "id": "printer-log-cleaner",
+      "name": "Printer Log Cleaner",
+      "official": false,
+      "author": "pappicio",
+      "description": "Automatically manages printer and system log files on Flashforge Creator 5. Runs daily through the OpenCreator Plugin Manager, clears active log files only when they exceed 50 MiB, and deletes rotated logs. Supports SOC and Tunneled modes.",
+      "url": "https://github.com/pappicio/printer-log-cleaner.git",
+      "note": "Cleanup runs once per calendar day. Manual plugin restart always forces cleanup, regardless of the daily execution marker. Runtime logs are stored in /tmp."
+    }
   ]
 }
