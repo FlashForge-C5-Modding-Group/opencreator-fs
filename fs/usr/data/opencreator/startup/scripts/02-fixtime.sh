@@ -77,15 +77,26 @@ save_time() {
 
 (
     synced=0 last_sync=0 last_save=0
+    # Offline, a failed sync_time was retried every 10 s forever. Back off
+    # instead: skip 1, 2, 4 ... up to 30 passes (5 min) between attempts.
+    # Counted in loop passes, not timestamps, so a clock jump cannot stall it.
+    skip=0 backoff=1
     while true; do
         now=$(date +%s)
         if [ "$synced" = 0 ] || [ $((now - last_sync)) -ge 3600 ]; then
-            if sync_time; then
+            if [ "$skip" -gt 0 ]; then
+                skip=$((skip - 1))
+            elif sync_time; then
                 synced=1
                 now=$(date +%s)
                 last_sync=$now
                 save_time
                 last_save=$now
+                backoff=1
+            else
+                skip=$backoff
+                backoff=$((backoff * 2))
+                [ "$backoff" -gt 30 ] && backoff=30
             fi
         fi
         if [ $((now - last_save)) -ge 300 ]; then

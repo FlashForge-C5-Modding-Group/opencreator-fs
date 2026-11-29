@@ -173,7 +173,8 @@ class CalibrateTests(unittest.TestCase):
             self.assertEqual(len(calibrate), 4)
             for i in calibrate:
                 self.assertEqual(out[i - 1], "C5_MOVE_TO_PURGE_BUCKET")
-                self.assertEqual(out[i + 2], "G1 X250.0 Y250.0 F6000")
+                self.assertEqual(out[i + 1:i + 4], ["C5_LEAVE_PURGE_BUCKET", "G90",
+                                                    "G1 X250.0 Y250.0 F6000"])
 
 
 class PrintStartMaterialTests(unittest.TestCase):
@@ -218,6 +219,8 @@ class PrintStartMaterialTests(unittest.TestCase):
             [line for line in out if line.startswith("SET_HEATER_TEMPERATURE")],
             ["SET_HEATER_TEMPERATURE HEATER=extruder TARGET=100.0",
              "SET_HEATER_TEMPERATURE HEATER=extruder TARGET=220.0",
+             # Docked hot after the purge, cooling to the preheat
+             "SET_HEATER_TEMPERATURE HEATER=extruder TARGET=100.0",
              "SET_HEATER_TEMPERATURE HEATER=extruder TARGET=100.0",
              "SET_HEATER_TEMPERATURE HEATER=extruder TARGET=220.0"])
         self.assertEqual(
@@ -387,13 +390,16 @@ class PrintStartPreheatTests(unittest.TestCase):
                 "filament_detected": True}
         # T0 from TOOLS, T2 and T3 only from the slicer's used tools; the
         # first tool (T1) is not set to idle.
-        out = render_print_start(printer, {
+        out = steps(render_print_start(printer, {
             "TOOL": "1", "TOOLS": "0,1", "HOTEND": "220",
-            "USED_TOOLS": "1,3,2", "IDLE0": "150", "IDLE1": "160", "IDLE3": "170"})
+            "USED_TOOLS": "1,3,2", "IDLE0": "150", "IDLE1": "160", "IDLE3": "170"}))
         park = out.index("SMART_PARK")
-        self.assertEqual(out[park + 1:park + 5], [
+        # at most two heat at a time: the next pair waits for the first
+        self.assertEqual(out[park + 1:park + 7], [
             "SET_HEATER_TEMPERATURE HEATER=extruder TARGET=150.0",
             "SET_HEATER_TEMPERATURE HEATER=extruder2 TARGET=100.0",
+            "TEMPERATURE_WAIT SENSOR=extruder MINIMUM=148.0",
+            "TEMPERATURE_WAIT SENSOR=extruder2 MINIMUM=98.0",
             "SET_HEATER_TEMPERATURE HEATER=extruder3 TARGET=170.0",
             "SET_HEATER_TEMPERATURE HEATER=extruder1 TARGET=220.0"])
 
@@ -405,6 +411,8 @@ class PrintStartPreheatTests(unittest.TestCase):
             "bed_mesh": {"profiles": {}},
             "creator5_toolchanger": {"build_plate_detected": True},
             "filament_switch_sensor extruder_tool_start": {"filament_detected": True},
+            # T1 is used, so print start needs its filament too
+            "filament_switch_sensor extruder1_tool_start": {"filament_detected": True},
         }
         out = steps(render_print_start(printer, {"TOOL": "0", "HOTEND": "220",
                                            "USED_TOOLS": "0,1", "IDLE2": "150"}))
@@ -427,6 +435,99 @@ class PrintStartPreheatTests(unittest.TestCase):
                                                  "USED_TOOLS": "0", "IDLE0": "150"}))
         park = out.index("SMART_PARK")
         self.assertEqual(out[park + 1], "SET_HEATER_TEMPERATURE HEATER=extruder TARGET=220.0")
+
+
+class PrintStartUsedToolsTests(unittest.TestCase):
+
+    def printer(self, loaded=(0, 1, 2, 3)):
+        printer = {
+            "output_pin flow_calibration": {"value": 0.},
+            "output_pin purge": {"value": 1.},
+            "output_pin bed_leveling": {"value": 1.},
+            "bed_mesh": {"profiles": {}},
+            "creator5_toolchanger": {"build_plate_detected": True},
+        }
+        for index in range(4):
+            printer["filament_switch_sensor extruder%d_tool_start" % index] = {
+                "filament_detected": index in loaded}
+        return printer
+
+    def test_every_used_tool_is_purged_in_the_bucket_before_the_mesh(self):
+        # What the automatic start sends for a T1 print that also uses T3 and T0
+        out = steps(render_print_start(self.printer(), {
+            "TOOL": "1", "HOTEND": "220", "HOTEND3": "240", "HOTEND0": "210",
+            "USED_TOOLS": "1,3,0"}))
+        mesh = out.index("BED_MESH_CALIBRATE ADAPTIVE=1")
+        prime = out[:mesh]
+        self.assertEqual(
+            [line for line in prime if line.startswith("AFC_SELECT_TOOL")],
+            ["AFC_SELECT_TOOL TOOL=extruder1", "AFC_SELECT_TOOL TOOL=extruder3",
+             "AFC_SELECT_TOOL TOOL=extruder"])
+        self.assertEqual(prime.count("C5_TOOL_PURGE"), 3)
+        self.assertEqual(prime.count("C5_MOVE_TO_PURGE_BUCKET"), 3)
+        self.assertEqual(prime.count("AFC_UNSELECT_TOOL"), 3)
+        # Each tool purges at its own temperature
+        for heater, temp in (("extruder1", 220.0), ("extruder3", 240.0),
+                             ("extruder", 210.0)):
+            wait = prime.index("TEMPERATURE_WAIT SENSOR=%s MINIMUM=%s"
+                               % (heater, temp - 2))
+            self.assertEqual(prime[wait - 1],
+                             "SET_HEATER_TEMPERATURE HEATER=%s TARGET=%s" % (heater, temp))
+            self.assertEqual(prime[wait + 1], "C5_TOOL_PURGE")
+        # The print tool is picked up again for the print
+        self.assertEqual(
+            [line for line in out[mesh:] if line.startswith("AFC_SELECT_TOOL")],
+            ["AFC_SELECT_TOOL TOOL=extruder1"])
+
+    def test_each_tool_docks_hot_straight_after_its_purge(self):
+        out = steps(render_print_start(self.printer(), {
+            "TOOL": "1", "HOTEND": "220", "HOTEND3": "90", "USED_TOOLS": "1,3"}))
+        self.assertNotIn("C5_COOL_FOR_DOCK", out)
+        purges = [i for i, line in enumerate(out) if line == "C5_TOOL_PURGE"]
+        self.assertEqual(len(purges), 2)
+        for i, (heater, target) in zip(purges, (("extruder1", 100.0),
+                                                ("extruder3", 90.0))):
+            self.assertEqual(out[i + 1:i + 4], [
+                "C5_LEAVE_PURGE_BUCKET",
+                "SET_HEATER_TEMPERATURE HEATER=%s TARGET=%s" % (heater, target),
+                "AFC_UNSELECT_TOOL"])
+
+    def test_extra_tool_purge_line_docks_at_its_idle_temperature(self):
+        printer = self.printer()
+        printer.update({
+            "output_pin purge_line": {"value": 1.},
+            "output_pin purge_line_all_tools": {"value": 1.},
+            "gcode_macro _KAMP_Settings": {"purge_margin": 10.,
+                                           "purge_tool_spacing": 8.},
+            "exclude_object": {"objects": [
+                {"polygon": [[100., 100.], [150., 150.]]}]},
+            "toolhead": {"axis_minimum": {"x": 0., "y": 0.},
+                         "axis_maximum": {"x": 300., "y": 300.}},
+        })
+        for idle, target in (({"IDLE2": "150"}, 150.0), ({}, 100.0)):
+            with self.subTest(idle=idle):
+                out = steps(render_print_start(printer, dict({
+                    "TOOL": "0", "HOTEND": "220", "PURGE": "0",
+                    "USED_TOOLS": "0,2"}, **idle)))
+                self.assertNotIn("C5_COOL_FOR_DOCK", out)
+                line = [i for i, cmd in enumerate(out)
+                        if cmd.startswith("LINE_PURGE")][0]
+                self.assertEqual(out[line + 1:line + 3], [
+                    "SET_HEATER_TEMPERATURE HEATER=extruder2 TARGET=%s" % target,
+                    "AFC_UNSELECT_TOOL"])
+
+    def test_used_tool_without_filament_cancels_before_anything_heats(self):
+        out = render_print_start(self.printer(loaded=(0,)), {
+            "TOOL": "0", "HOTEND": "220", "USED_TOOLS": "0,2"})
+        self.assertIn("CANCEL_PRINT", out)
+        self.assertNotIn("C5_HOME_FOR_PRINT", out)
+        self.assertFalse([line for line in out
+                          if line.startswith("SET_HEATER_TEMPERATURE")])
+
+    def test_single_tool_file_purges_once(self):
+        out = render_print_start(self.printer(loaded=(2,)), {
+            "TOOL": "2", "HOTEND": "220", "USED_TOOLS": "2"})
+        self.assertEqual(out.count("C5_TOOL_PURGE"), 1)
 
 
 class PrintStartPlateCheckTests(unittest.TestCase):

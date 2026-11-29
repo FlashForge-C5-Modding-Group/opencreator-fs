@@ -30,7 +30,7 @@ Log: `/tmp/early.log`.
 
 ## Wi-Fi
 
-After starting Wi-Fi, `firmwareExe` waits until `wlan0` has an address, at most 15 s, then starts OpenCreator (`/tmp/opencreator.log`: `FE: Wi-Fi address after N s`, or `no Wi-Fi address after 15 s, starting anyway`). It doesn't wait when no network is saved.
+`firmwareExe` starts Wi-Fi and then OpenCreator straight away, with or without a network: nothing at boot waits for Wi-Fi. Only the clock does, as `02-fixtime.sh` keeps trying the network in the background (see `CREATOR5_CLOCK.md`). Wi-Fi keeps being checked every 10 s.
 
 ## Recovery stick
 

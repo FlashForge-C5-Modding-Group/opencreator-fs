@@ -29,6 +29,8 @@ class UpdaterTest(unittest.TestCase):
     def setUp(self):
         self.tmp = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(str(self.tmp))  # git merge-file must not see the enclosing checkout
         self.repo, self.config = self.tmp / "repo", self.tmp / "config"
         self.config.mkdir()
         (self.repo / REL).mkdir(parents=True)

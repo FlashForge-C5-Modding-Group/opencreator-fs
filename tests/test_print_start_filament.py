@@ -163,9 +163,10 @@ def render_runout(name, tool, sensors, temp=220):
 
 
 class RunoutWaitTests(unittest.TestCase):
-    def render_runout_macro(self, params):
+    def render_runout_macro(self, params, z=10.):
         return macro_template(FILAMENT_CONFIG, "C5_FILAMENT_RUNOUT").render(
-            printer={"extruder1": {"target": 220., "can_extrude": True}},
+            printer={"extruder1": {"target": 220., "can_extrude": True},
+                     "toolhead": {"position": {"z": z}, "axis_maximum": {"z": 300.}}},
             params=params, retract_length=100, retract_speed=10)
 
     def test_runout_without_backup_waits_at_the_bucket(self):
@@ -175,10 +176,14 @@ class RunoutWaitTests(unittest.TestCase):
         self.assertLess(output.index("C5_MOVE_TO_PURGE_BUCKET"),
                         output.index("_OC_RUNOUT_PROMPT"))
 
-    def test_runout_with_backup_goes_straight_to_the_switch(self):
+    def test_runout_with_backup_lifts_then_switches_without_pausing(self):
         output = self.render_runout_macro({"TOOL": "1", "TO": "2"})
-        self.assertIn("_OC_RUNOUT_SWITCH TO=2", output)
+        self.assertLess(output.index("G1 E-100"), output.index("G1 Z5"))
+        self.assertLess(output.index("G1 Z5"), output.index("_OC_RUNOUT_SWITCH TO=2"))
         self.assertNotIn("C5_MOVE_TO_PURGE_BUCKET", output)
+        self.assertNotIn("PAUSE", [line.strip() for line in output.splitlines()])
+        # no lift past the top of Z
+        self.assertNotIn("G1 Z5", self.render_runout_macro({"TOOL": "1", "TO": "2"}, z=297.))
 
     def test_prompt_loads_only_from_the_button(self):
         output = render_runout("_OC_RUNOUT_PROMPT", 1, {})
@@ -325,6 +330,7 @@ class StopMacroMachine:
         self.active_spool = "print-spool"
         self.relative = False
         self.saved_relative = False
+        self.variables = {}
 
     def on_shuttle(self, tool):
         # _sensor_state invalidates the UI cache even when validation fails.
@@ -425,6 +431,9 @@ class StopMacroMachine:
             self.motors_enabled = False
         elif command == "C5_PRINT_END_TUNE":
             self.end_tune_restored = True
+        elif command == "SET_GCODE_VARIABLE":
+            fields = dict(word.split("=", 1) for word in words[1:])
+            self.variables[(fields["MACRO"], fields["VARIABLE"])] = fields["VALUE"]
         elif command not in ("M400", "STEPPER_RESONANCE_DAMP_DISABLE",
                              "SET_PAUSE_NEXT_LAYER", "SET_PAUSE_AT_LAYER",
                              "SET_SKEW"):
@@ -458,6 +467,11 @@ class PrintStopTests(unittest.TestCase):
         self.assert_cleanup(machine)
         self.assertEqual(machine.afc_unselect_count, 0)
         self.assertEqual(machine.docked, [])
+
+    def test_print_stop_disarms_notower(self):
+        machine = StopMacroMachine(attached=0)
+        machine.execute("C5_PRINT_STOP")
+        self.assertEqual(machine.variables[("_OC_NOTOWER", "armed")], "0")
 
     def test_matched_heads_keep_afc_bookkeeping_even_without_a_loaded_lane(self):
         for tool, selected in enumerate(
