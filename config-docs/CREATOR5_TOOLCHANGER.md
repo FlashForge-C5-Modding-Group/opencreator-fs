@@ -414,8 +414,10 @@ heats. Pass `BUILDPLATE_CHECK=0` to skip it for one job. With all heads parked, 
 selects the requested `TOOL`, every listed `TOOLS` and every `USED_TOOLS`
 tool through `AFC_SELECT_TOOL` in turn, heats each one,
 optionally runs the `C5_FLOW_STROKES` bucket flow check, then runs
-`C5_TOOL_PURGE` at the configured bucket at X276.5/Y260 before cooldown at
-X266.5/Y13.8. Only prepared tools need filament and fitted nozzles: a used
+`C5_TOOL_PURGE` at the configured bucket at X276.5/Y260, leaves the bucket
+with `C5_LEAVE_PURGE_BUCKET` and docks hot, as a tool change does, with its
+heater set to the 100 °C preheat (or its print temperature if that is lower).
+There is no wiper cooldown at print start. Only prepared tools need filament and fitted nozzles: a used
 tool with no filament at its tool-start switch cancels the print before
 anything heats. To
 prepare multiple tools at startup, pass an explicit list such as
@@ -427,7 +429,7 @@ tool from `TOOL`, the others from `USED_TOOLS`, each at its own first-layer
 temperature (`HOTEND0=`–`HOTEND3=`). Its MPC material setup covers all four
 tools independently. Both
 bucket-bound moves approach
-through X250/Y250; cooldown leaves through that waypoint. The purge command checks that a
+through X250/Y250; `C5_LEAVE_PURGE_BUCKET` leaves through that waypoint. The purge command checks that a
 tool is physically attached and its hotend permits extrusion, then activates
 that hotend's logical extruder before feeding. There is one shared physical
 extrusion motor; the four logical selections provide the hotend contexts.
@@ -472,10 +474,10 @@ in `/usr/data/opencreator/klipper/config/c5_misc_variables.cfg`. Bed leveling de
 changed. The slicer can
 override flow calibration, purge, and bed leveling per job using
 `C5_PRINT_START ... FLOW_CALIBRATION=1 PURGE=1 BED_LEVELING=1` (or `=0`). Print start
-homes XY, docks an attached head, then homes Z. It picks up and primes only
-the tool IDs in `TOOLS` (or just `TOOL` when `TOOLS` is omitted), optionally
-checking each selected tool's flow over the bucket,
-and docks each after cooldown. It then probes a fresh bed mesh if leveling is
+homes XY, docks an attached head, then homes Z. It picks up and primes
+the tool IDs in `TOOLS` (or just `TOOL` when `TOOLS` is omitted) and in
+`USED_TOOLS`, optionally checking each selected tool's flow over the bucket,
+and docks each straight after its purge. It then probes a fresh bed mesh if leveling is
 enabled (otherwise loads a saved `default` mesh if present), probes the bed
 center, picks the head back up, prints a purge line (when **purge_line** is
 on), and enters the file.
@@ -487,8 +489,11 @@ chamber. The automatic virtual-SD start passes `CHAMBER=` from the first
 `M141`/`M191 S` above zero in the file's start, otherwise from Orca's
 `; chamber_temperature` for the used slots that have
 `; activate_chamber_temp_control` on.
-Each nozzle is cooled before docking; the requested print nozzle is reheated
-before the final purge line.
+Print start docks each nozzle hot and lets it cool in the dock: after the
+bucket purge to the 100 °C preheat, after an extra tool's purge line to its
+`IDLEn` (or 100 °C). The requested print nozzle is reheated before the final
+purge line. Filament loading and extruder rotation calibration still cool at
+the wiper (`C5_COOL_FOR_DOCK`).
 The final heat-up waits parked at X265 Y20 Z2.5 (`_OC_PRINT_PARK`, variables
 `x`, `y`, `z` and `pullback_x`). That spot can only be reached through X256:
 the head pulls back to X256, then moves to Y20, then to X265. When the print

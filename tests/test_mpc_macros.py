@@ -219,6 +219,8 @@ class PrintStartMaterialTests(unittest.TestCase):
             [line for line in out if line.startswith("SET_HEATER_TEMPERATURE")],
             ["SET_HEATER_TEMPERATURE HEATER=extruder TARGET=100.0",
              "SET_HEATER_TEMPERATURE HEATER=extruder TARGET=220.0",
+             # Docked hot after the purge, cooling to the preheat
+             "SET_HEATER_TEMPERATURE HEATER=extruder TARGET=100.0",
              "SET_HEATER_TEMPERATURE HEATER=extruder TARGET=100.0",
              "SET_HEATER_TEMPERATURE HEATER=extruder TARGET=220.0"])
         self.assertEqual(
@@ -476,6 +478,43 @@ class PrintStartUsedToolsTests(unittest.TestCase):
         self.assertEqual(
             [line for line in out[mesh:] if line.startswith("AFC_SELECT_TOOL")],
             ["AFC_SELECT_TOOL TOOL=extruder1"])
+
+    def test_each_tool_docks_hot_straight_after_its_purge(self):
+        out = steps(render_print_start(self.printer(), {
+            "TOOL": "1", "HOTEND": "220", "HOTEND3": "90", "USED_TOOLS": "1,3"}))
+        self.assertNotIn("C5_COOL_FOR_DOCK", out)
+        purges = [i for i, line in enumerate(out) if line == "C5_TOOL_PURGE"]
+        self.assertEqual(len(purges), 2)
+        for i, (heater, target) in zip(purges, (("extruder1", 100.0),
+                                                ("extruder3", 90.0))):
+            self.assertEqual(out[i + 1:i + 4], [
+                "C5_LEAVE_PURGE_BUCKET",
+                "SET_HEATER_TEMPERATURE HEATER=%s TARGET=%s" % (heater, target),
+                "AFC_UNSELECT_TOOL"])
+
+    def test_extra_tool_purge_line_docks_at_its_idle_temperature(self):
+        printer = self.printer()
+        printer.update({
+            "output_pin purge_line": {"value": 1.},
+            "output_pin purge_line_all_tools": {"value": 1.},
+            "gcode_macro _KAMP_Settings": {"purge_margin": 10.,
+                                           "purge_tool_spacing": 8.},
+            "exclude_object": {"objects": [
+                {"polygon": [[100., 100.], [150., 150.]]}]},
+            "toolhead": {"axis_minimum": {"x": 0., "y": 0.},
+                         "axis_maximum": {"x": 300., "y": 300.}},
+        })
+        for idle, target in (({"IDLE2": "150"}, 150.0), ({}, 100.0)):
+            with self.subTest(idle=idle):
+                out = steps(render_print_start(printer, dict({
+                    "TOOL": "0", "HOTEND": "220", "PURGE": "0",
+                    "USED_TOOLS": "0,2"}, **idle)))
+                self.assertNotIn("C5_COOL_FOR_DOCK", out)
+                line = [i for i, cmd in enumerate(out)
+                        if cmd.startswith("LINE_PURGE")][0]
+                self.assertEqual(out[line + 1:line + 3], [
+                    "SET_HEATER_TEMPERATURE HEATER=extruder2 TARGET=%s" % target,
+                    "AFC_UNSELECT_TOOL"])
 
     def test_used_tool_without_filament_cancels_before_anything_heats(self):
         out = render_print_start(self.printer(loaded=(0,)), {
