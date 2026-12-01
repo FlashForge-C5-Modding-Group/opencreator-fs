@@ -36,11 +36,15 @@ class UpdaterTest(unittest.TestCase):
         (self.repo / REL).mkdir(parents=True)
         git(self.repo, "init", "-q", "-b", "main")
 
-    def commit(self, **files):
+    def commit(self, message="c", **files):
         for name, data in files.items():
             (self.repo / REL / (name + ".cfg")).write_bytes(data)
         git(self.repo, "add", "-A")
-        git(self.repo, "commit", "-qm", "c")
+        git(self.repo, "commit", "-qm", message)
+
+    def head(self):
+        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(self.repo), check=True,
+                              stdout=subprocess.PIPE).stdout.decode().strip()
 
     def updater(self, repo=None, **kw):
         return up.Updater(self.config, repo or self.repo, REL, log_path=self.tmp / "log", **kw)
@@ -98,6 +102,36 @@ class UpdaterTest(unittest.TestCase):
         self.assertEqual(self.live().read_bytes(), edited)
         self.assertEqual(self.base(), V1)
         self.assertIn(b"<<<<<<< current", (self.config / "p.cfg.conflict").read_bytes())
+
+    def test_urgent_conflict_takes_update_keeps_calibration_and_copy(self):
+        self.commit(p=V1)
+        self.run_merge(); self.updater().record_success([])
+        edited = V1.replace(b"y: 1", b"y: 5") + SAVE
+        self.live().write_bytes(edited)
+        self.commit(p=V2)
+        u = self.updater()
+        try:
+            changed, conflicts = u.merge_configs(self.repo / REL, urgent=True)
+        finally:
+            u.cleanup()
+        self.assertEqual((changed, conflicts), (True, []))
+        self.assertEqual(self.live().read_bytes(), V2 + b"\n" + SAVE)
+        self.assertEqual((self.config / "p.cfg.mine").read_bytes(), edited)
+        self.assertEqual(self.base(), V2)
+        self.assertFalse((self.config / "p.cfg.conflict").exists())
+
+    def test_urgent_flag_counts_until_applied(self):
+        self.commit(p=V1)
+        u = self.updater()
+        u.record_success([], self.head())
+        self.commit("fix the macro --urgent", p=V2)
+        self.commit("docs", p=V2 + b"\n")
+        self.assertTrue(u.urgent())            # an unapplied commit says --urgent
+        u.record_success([], self.head())
+        self.commit("next", p=V1)
+        self.assertFalse(u.urgent())
+        self.commit("not--urgent", p=V2)       # only the whole word counts
+        self.assertFalse(u.urgent())
 
     def test_crlf_live_merges(self):
         self.commit(p=V1)
@@ -453,6 +487,44 @@ class McuSyncTest(unittest.TestCase):
         self.state = "standby"
         self.s.sync_mcu()
         self.assertEqual(self.flashed_sets(), ["eBoard.hex "])
+
+    def test_unavailable_status_defers_then_retries(self):
+        self.hexes(**{"eBoard.hex": b"e1"})
+        self.set_flasher()
+        real_api = self.s.api
+        def unavailable(path, method="GET", body=None, timeout=10):
+            if "print_stats" in path:
+                raise TimeoutError("Moonraker unavailable")
+            return real_api(path, method, body, timeout)
+        self.s.api = unavailable
+        self.s.sync_mcu()
+        self.assertEqual(self.flashed_sets(), [])
+        self.assertIn("deferring updates", (self.tmp / "log").read_text())
+        self.s.api = real_api
+        self.s.sync_mcu()
+        self.assertEqual(self.flashed_sets(), ["eBoard.hex "])
+
+    def test_malformed_status_defers_then_retries(self):
+        self.hexes(**{"eBoard.hex": b"e1"})
+        self.set_flasher()
+        real_api = self.s.api
+        def malformed(path, method="GET", body=None, timeout=10):
+            if "print_stats" in path:
+                return {"result": {"status": {}}}
+            return real_api(path, method, body, timeout)
+        self.s.api = malformed
+        self.s.sync_mcu()
+        self.assertEqual(self.flashed_sets(), [])
+        self.s.api = real_api
+        self.s.sync_mcu()
+        self.assertEqual(self.flashed_sets(), ["eBoard.hex "])
+
+    def test_unknown_state_defers(self):
+        self.hexes(**{"eBoard.hex": b"e1"})
+        self.set_flasher()
+        self.state = "restarting"
+        self.s.sync_mcu()
+        self.assertEqual(self.flashed_sets(), [])
 
 
 @unittest.skipUnless(shutil.which("git"), "needs git")

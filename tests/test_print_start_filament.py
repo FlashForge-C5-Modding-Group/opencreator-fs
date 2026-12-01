@@ -147,7 +147,7 @@ class PrintStartMappingTests(unittest.TestCase):
         self.assertIn('TOOL="3" HOTEND3="240"', output)
 
 
-def render_runout(name, tool, sensors, temp=220):
+def render_runout(name, tool, sensors, temp=220, commands=()):
     printer = {
         "gcode_macro C5_FILAMENT_RUNOUT": {
             "tool": tool, "temp": temp, "load_length": 120, "load_speed": 8,
@@ -156,6 +156,7 @@ def render_runout(name, tool, sensors, temp=220):
         "extruder1": {"target": 216.},
         "extruder2": {"target": 217.},
         "extruder3": {"target": 218.},
+        "gcode": {"commands": {command: {} for command in commands}},
     }
     printer.update(sensors)
     return macro_template(FILAMENT_CONFIG, name).render(
@@ -190,13 +191,28 @@ class RunoutWaitTests(unittest.TestCase):
         self.assertIn("Load|_OC_RUNOUT_LOAD_CONTINUE|primary", output)
         self.assertNotIn("C5_TOOL_PURGE", output)
 
-    def test_load_purges_at_the_load_speed_then_resumes(self):
+    def test_load_resumes_with_a_purge_at_the_load_speed(self):
         output = render_runout("_OC_RUNOUT_LOAD_CONTINUE", 1, {
             "filament_switch_sensor extruder1_tool_start": {
                 "filament_detected": True},
         })
-        self.assertIn("C5_TOOL_PURGE LENGTH=120 SPEED=8", output)
-        self.assertLess(output.index("C5_TOOL_PURGE"), output.index("RESUME"))
+        # RESUME does the purge and the prime; purging here too would purge twice
+        self.assertIn("RESUME PURGE_LENGTH=120 PURGE_SPEED=8", output)
+        self.assertNotIn("C5_TOOL_PURGE", output)
+        self.assertNotIn("G1 E5", output)
+
+    def test_load_clears_the_new_filament_mark_after_its_purge(self):
+        sensors = {"filament_switch_sensor extruder1_tool_start": {
+            "filament_detected": True}}
+        output = render_runout("_OC_RUNOUT_LOAD_CONTINUE", 1, sensors,
+                               commands=("C5_CLEAR_NEED_PURGE",))
+        # RESUME purges the refill (PURGE_LENGTH), then the mark is cleared
+        self.assertLess(output.index("RESUME PURGE_LENGTH="),
+                        output.index("C5_CLEAR_NEED_PURGE T=1"))
+        # an older Kalico without the command still loads and resumes
+        output = render_runout("_OC_RUNOUT_LOAD_CONTINUE", 1, sensors)
+        self.assertNotIn("C5_CLEAR_NEED_PURGE", output)
+        self.assertIn("RESUME", output)
 
 
 class RunoutFilamentTests(unittest.TestCase):
@@ -235,8 +251,8 @@ class RunoutFilamentTests(unittest.TestCase):
                         output)
                     self.assertIn(
                         "TEMPERATURE_WAIT SENSOR=extruder MINIMUM=218", output)
-                    self.assertIn("C5_TOOL_PURGE LENGTH=120 SPEED=8", output)
-                    self.assertIn("RESUME", output)
+                    self.assertIn("RESUME PURGE_LENGTH=120 PURGE_SPEED=8",
+                                  output)
                     self.assertNotIn("HEATER=extruder0", output)
                     self.assertNotIn("SENSOR=extruder0", output)
                 else:

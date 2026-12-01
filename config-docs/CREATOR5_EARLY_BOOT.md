@@ -28,6 +28,20 @@ Log: `/tmp/early.log`.
 
 `firmwareExe` starts with `mkdir /tmp/opencreator.boot`. Whichever gets there first, `driver.sh` or `app_startup.sh`, starts OpenCreator. The other one only stays alive: `app_startup.sh` puts FlashForge's `firmwareExe` back when none is running 5 s after it starts it.
 
+## Boot progress screen
+
+When `driver.sh` starts OpenCreator, it also starts `firmware/bootlogo.sh`. Stock's S10 has already shown `/usr/prog/logo.jpeg`. The script draws `firmware/bootlogo/stage-N.jpg`, the same logo with a status line and a bar, using stock's `cmd_jpeg_display` (50 ms per frame). It moves on as each stage is reached and never goes back:
+
+| Stage | Status | Reached when |
+|---|---|---|
+| 0 | Starting up | `driver.sh` starts OpenCreator |
+| 1 | Preparing the system | `app_startup.sh` has mounted `/etc` |
+| 2 | Starting OpenCreator | `firmwareExe` took the boot lock |
+| 3 | Starting services | `startup.sh` is launching the scripts |
+| 4 | Starting the touchscreen | `40-grumpyscreen.sh` or `41-helixscreen.sh` was launched |
+
+It stops when GrumpyScreen, HelixScreen or the boot video runs, when tunneled mode takes the boot, or after 3 minutes. It also unbinds the framebuffer console that custom kernels show boot messages on, as `41-helixscreen.sh` does. The frames come from `tools/gen-bootlogo.py`: the logo and title sit where the installer's boot logo has them, drawn at 800x480 and turned a quarter turn counter-clockwise for the portrait framebuffer. A boot that `app_startup.sh` takes over shows no progress.
+
 ## Wi-Fi
 
 `firmwareExe` starts Wi-Fi and then OpenCreator straight away, with or without a network: nothing at boot waits for Wi-Fi. Only the clock does, as `02-fixtime.sh` keeps trying the network in the background (see `CREATOR5_CLOCK.md`). Wi-Fi keeps being checked every 10 s.
@@ -51,5 +65,6 @@ OpenCreator boots afterwards as usual. A FlashForge update on the same stick sti
 | `/usr/prog/module/driver.sh` | installer (activation step), then the updater from `firmware/driver.sh` (only where `/usr/prog/module` exists); the installer's rollbacks remove it |
 | `/usr/prog/PROGRAM/software/firmwareExe` | installer and updater, from `firmware/firmwareExe` (never over FlashForge's ELF) |
 | `/usr/data/opencreator/firmware/{driver.sh,firmwareExe}` | updater, the copies it installs from |
+| `/usr/data/opencreator/firmware/{bootlogo.sh,bootlogo/}` | updater; `driver.sh` runs it from there |
 
 User docs: [Early boot and recovery stick](https://github.com/FlashForge-C5-Modding-Group/OpenCreator/blob/main/docs/early-boot.md).

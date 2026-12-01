@@ -64,6 +64,8 @@ oc_boot() {
 	grep -q opencreator.boot "$FWEXE" || { echo "oc: firmwareExe has no boot lock, leaving it to app_startup.sh"; return; }
 	[ $FF_UPDATE = 1 ] && { echo "oc: FlashForge update on USB, leaving it to app_startup.sh"; return; }
 	control_update_pending && { echo "oc: control update pending, leaving it to app_startup.sh"; return; }
+	# Boot progress on the screen until the touchscreen UI takes over
+	sh /usr/data/opencreator/firmware/bootlogo.sh &
 
 	# Start once app_startup.sh has bind-mounted /usr/prog/etc over /etc; do it
 	# here if that hasn't happened in 60 s.

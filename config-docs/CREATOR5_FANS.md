@@ -32,9 +32,10 @@ Once the load is gone it keeps its speed, at most `runon_speed` (80%), for `runo
 
 ## During calibration
 
-Input shaper calibration (`CALIBRATE_INPUT_SHAPER`, `CALIBRATE_INPUT_SHAPER_GRAPH`) and VFA calibration
-(`STEPPER_RESONANCE_FACTORY_CALIBRATE`, which `VFA_COMPENSATION` and the stock VFA button run) hold both fans
-at 50% (`_FANS_HOLD`, then `_FANS_RELEASE`), so their vibration stays the same through the measurement. A
+Input shaper calibration (`CALIBRATE_INPUT_SHAPER`, `CALIBRATE_INPUT_SHAPER_GRAPH`) and the stock damping
+calibration (`STEPPER_RESONANCE_FACTORY_CALIBRATE`, which the stock VFA button runs) hold both fans at 50%
+(`_FANS_HOLD`, then `_FANS_RELEASE`), so their vibration stays the same through the measurement. VFA
+(`VFA_MOTORS`) holds them the same way through Kalico's `[mclib_ripple] fan_hold`. A
 calibration stopped part way leaves the hold on until the next print start or restart.
 
 ## Commands and settings

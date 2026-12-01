@@ -19,3 +19,13 @@ conflict never touches the live config: the merge attempt goes beside it as
 `<file>.conflict`. USB reinstalls keep existing configs; the updater reconciles
 them. Updated startup scripts take effect after a printer reboot. Details:
 [config-docs/UPDATER.md](config-docs/UPDATER.md).
+
+## Releases
+
+Every push to `main` gets one GitHub release and tag, numbered `0.1.x` in order
+(`0.1.0`, `0.1.1`, ...), however many commits it has. Its notes list every
+commit since the previous release, oldest first; a merge counts as one commit.
+Other branches get no releases, and neither does a push whose newest commit has
+`-nover` in its message (as its own word, e.g. `fix typo -nover`); its commits
+are listed in the next release instead. `.github/workflows/release.yml` runs
+`.github/scripts/release-per-push.sh` for this.

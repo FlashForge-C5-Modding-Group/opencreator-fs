@@ -43,6 +43,16 @@ For each template it keeps a copy of the last version it applied, the **base**
 5. **Both changed the same lines:** a conflict. The live file is left exactly as it was,
    and the attempted merge, with `<<<<<<<` markers, goes beside it as `<file>.conflict`.
    Resolve it by hand, copy it over, and restart Klipper.
+6. **Urgent updates:** when a commit not yet applied has `--urgent` in its message, a
+   file that would conflict (5., or no baseline below) takes the new template instead.
+   Your copy is saved beside it as `<file>.mine`, and its `SAVE_CONFIG` block is
+   carried over. For fixes a half-merged config would break, like a macro one file
+   calls and a conflicted file defines (`_OC_TOOL_SWAP`). Without the last applied
+   commit in the checkout, only the newest commit's message counts.
+
+The updater restarts itself when an update replaces `opencreator_updater.py`, so a
+new updater (and an urgent fix in it) runs within a minute, not after a reboot.
+Updaters from before that only switch to the new one at the next reboot.
 
 **No base yet** (an old install, or a file the updater hasn't seen): it looks
 through the template's git history for a version your live file is an unedited
@@ -82,7 +92,7 @@ The first run after install only notes the checkout's commit
   After new startup files go in, `startup/moonraker-repo.sh live` puts right a
   Moonraker checkout Moonraker calls invalid straight away (see
   [MOONRAKER_REPO.md](MOONRAKER_REPO.md)).
-- `version.txt` and the nginx snippets in `/usr/data/nginx/conf.d` are updated.
+- The nginx snippets in `/usr/data/nginx/conf.d` are updated.
 - GrumpyScreen's translations (`fs/usr/data/grumpyscreen/languages/*.json`) are copied
   beside its binary in `/usr/data/grumpyscreen/languages`, only where GrumpyScreen is
   installed. Languages you added yourself are kept. GrumpyScreen picks up changes the next
@@ -121,7 +131,9 @@ when they differ.
   successful flash (`.opencreator-updater/mcu-flashed.json` in the config folder). With
   `VERSION`, a board already reporting it is only recorded, so a printer that is already
   current isn't flashed again.
-- Only the out-of-date boards are flashed, never during a print.
+- Only the out-of-date boards are flashed, and only after Moonraker confirms an idle print state. If its status is
+  unavailable, malformed or unknown, Kalico and MCU updates are deferred and tried again later; they never assume
+  that an unreachable Moonraker means the printer is idle.
 - It doesn't wait for the configs: a config conflict doesn't hold the firmware (or Kalico)
   back, since Klipper breaks when they fall out of step, not over a config.
 - A live flash is tried once. A failed set of files is noted in

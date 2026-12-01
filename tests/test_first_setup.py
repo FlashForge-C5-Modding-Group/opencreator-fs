@@ -48,13 +48,13 @@ class FirstSetupTest(unittest.TestCase):
         self.assertIn("recommend recalibrating VFA", text)
         self.assertEqual(dict(buttons(lines)), {"Next": "_OC_FIRST_SETUP STEP=7"})
         # Only a recommendation: nothing runs and setup isn't finished yet
-        self.assertFalse(any("VFA_COMPENSATION" in line and "prompt" not in line for line in lines))
+        self.assertFalse(any("VFA_MOTORS" in line and "prompt" not in line for line in lines))
         self.assertNotIn("SAVE_VARIABLE VARIABLE=c5_first_setup_done VALUE=1", lines)
 
     def test_last_page_thanks_and_finishes(self):
         lines = render(STEP="7")
         self.assertIn("SAVE_VARIABLE VARIABLE=c5_first_setup_done VALUE=1", lines)
-        self.assertIn("first version of OpenCreator", " ".join(lines))
+        self.assertIn("Thank you for using OpenCreator", " ".join(lines))
         self.assertEqual(dict(buttons(lines))["Finish"], "_OC_FIRST_SETUP STEP=8")
         self.assertIn("action:prompt_end", " ".join(render(STEP="8")))
 
