@@ -146,6 +146,15 @@
       "description": "Automatically discovers Klipper macros through Moonraker and organizes them into categorized macro groups for Fluidd and Mainsail. Supports automatic macro synchronization, Fluidd-to-Mainsail conversion, VDS dryer macros, and dedicated categories for AFC, Calibrations, Filament, Toolhead, Motors, Timelapse, MIDI, System and more.",
       "url": "https://github.com/pappicio/opencreator_macro_importer.git",
       "note": "Monitors Fluidd's macros.json every 10 seconds and automatically synchronizes macro changes. Creates backups before updating macro data. Includes independent monitoring baselines and supports forced synchronization on manual plugin restart."
+    },
+    {
+      "id": "opencreator-mdns",
+      "name": "OpenCreator mDNS",
+      "official": false,
+      "author": "pappicio",
+      "description": "Gives the Creator 5 and the external Raspberry/Radxa used for tunneled mode stable mDNS names (opencreatorsoc.local and opencreatorsbc.local), so they find each other without hard-coded IPs. Installs and supervises Avahi on the Creator, can set up mDNS on the Raspberry over SSH in a single step, and automatically keeps remote_host (api-server) and creator_ip (klipper mode monitor) up to date when an IP changes.",
+      "url": "https://github.com/pappicio/opencreator-mdns.git",
+      "note": "Requires Entware on the Creator 5. The installer always asks whether a Raspberry/Radxa is available and installs on it over SSH (one connection, password never stored). Peer IPs are checked every 60 seconds; config files are rewritten only when the IP actually changes and other keys are preserved. Uninstalling leaves Avahi/D-Bus and the SBC setup in place."
     }
   ]
 }
