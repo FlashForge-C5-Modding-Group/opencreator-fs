@@ -19,14 +19,14 @@ def render(**params):
 
 
 class RunoutMacroTest(unittest.TestCase):
-    def test_all_tool_sensors_delay_runout_by_372_mm(self):
+    def test_all_tool_sensors_target_130_mm_remaining(self):
         config = CONFIG.with_name("printer.afc-standalone.cfg").read_text(
             encoding="utf-8")
         for index in range(4):
             section = config.split("[AFC_extruder extruder%d]\n" % index, 1)[1]
             section = section.split("\n[", 1)[0]
-            self.assertIn("runout_distance: 372", section)
-            self.assertIn("runout_sensor_to_nozzle_distance: 385", section)
+            self.assertIn("runout_remaining_length: 130", section)
+            self.assertIn("runout_tail_length_at_sensor: 702", section)
 
     def test_backup_tool_switches_without_prompt(self):
         lines = render(TOOL="0", TO="2")
