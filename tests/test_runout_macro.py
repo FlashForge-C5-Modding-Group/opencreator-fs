@@ -13,18 +13,20 @@ def render(**params):
     template = jinja2.Environment("{%", "%}", "{", "}").from_string(textwrap.dedent(gcode))
     printer = {"extruder": {"target": 220., "can_extrude": True},
                "toolhead": {"position": {"z": 10.}, "axis_maximum": {"z": 300.}}}
-    out = template.render(params=params, printer=printer, retract_length=100, retract_speed=10)
+    out = template.render(params=params, printer=printer, retract_length=100,
+                          retract_speed=10, runout_park_x=125, runout_park_y=125)
     return [l.strip() for l in out.splitlines() if l.strip()]
 
 
 class RunoutMacroTest(unittest.TestCase):
-    def test_all_tool_sensors_delay_runout_by_350_mm(self):
+    def test_all_tool_sensors_delay_runout_by_372_mm(self):
         config = CONFIG.with_name("printer.afc-standalone.cfg").read_text(
             encoding="utf-8")
         for index in range(4):
             section = config.split("[AFC_extruder extruder%d]\n" % index, 1)[1]
             section = section.split("\n[", 1)[0]
-            self.assertIn("runout_distance: 350", section)
+            self.assertIn("runout_distance: 372", section)
+            self.assertIn("runout_sensor_to_nozzle_distance: 385", section)
 
     def test_backup_tool_switches_without_prompt(self):
         lines = render(TOOL="0", TO="2")
@@ -36,6 +38,8 @@ class RunoutMacroTest(unittest.TestCase):
 
     def test_no_backup_asks(self):
         lines = render(TOOL="0")
+        self.assertLess(lines.index("C5_TOOL_DOCK"), lines.index("G1 X125 Y125 F12000"))
+        self.assertLess(lines.index("G1 X125 Y125 F12000"), lines.index("_OC_RUNOUT_PROMPT"))
         self.assertIn("_OC_RUNOUT_PROMPT", lines)
         self.assertFalse(any(l.startswith("_OC_RUNOUT_SWITCH") for l in lines))
 
