@@ -27,6 +27,6 @@ Every push to `main` gets one GitHub release and tag, numbered `0.1.x` in order
 change since `0.1.0`, newest release first, each under its version (commits
 oldest first; a merge counts as one), without the `-nover` and `--urgent` markers.
 Other branches get no releases, and neither does a push whose newest commit has
-`-nover` in its message (as its own word, e.g. `fix typo -nover`); its commits
+`-nover` (or `--nover`) in its message (as its own word, e.g. `fix typo -nover`); its commits
 are listed in the next release instead. `.github/workflows/release.yml` runs
 `.github/scripts/release-per-push.sh` for this.

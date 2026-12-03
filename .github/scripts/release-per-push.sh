@@ -9,7 +9,8 @@ if [[ -n $(git tag --points-at "$head" -l "$prefix*") ]]; then
     echo "$head is already released"
     exit 0
 fi
-if [[ $(git log -1 --format=%B "$head") =~ (^|[[:space:]])-nover([[:space:]]|$) ]]; then
+# -nover or --nover (like --urgent), as its own word
+if [[ $(git log -1 --format=%B "$head") =~ (^|[[:space:]])--?nover([[:space:]]|$) ]]; then
     echo "$head has -nover, not released"
     exit 0
 fi
@@ -30,7 +31,7 @@ tag=$prefix$((last + 1))
 # left out of the subjects.
 commits() {
     git log --first-parent --reverse --format='- %s (%h)' "$@" \
-        | sed -E 's/( --urgent| -nover)+ \(([0-9a-f]+)\)$/ (\2)/'
+        | sed -E 's/( --urgent| --?nover)+ \(([0-9a-f]+)\)$/ (\2)/'
 }
 {
     echo "### $tag"
