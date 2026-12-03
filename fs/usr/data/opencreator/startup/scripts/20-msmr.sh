@@ -28,6 +28,23 @@ for component in opencreator_3mf opencreator_machine opencreator_cancel; do
     grep -q "^\[$component\]" "$OC/config/moonraker.conf" ||
         printf '\n[%s]\n' "$component" >> "$OC/config/moonraker.conf"
 done
+# 0.1.1 and earlier shipped trusted_clients 0.0.0.0/0: every IPv4 host,
+# including ones routed in from outside the LAN, got root through the API.
+# Narrow the untouched default to private ranges once; a file that lists
+# anything else, or contains "oc-keep-trusted-clients", is left alone.
+MRCONF=$OC/config/moonraker.conf
+if ! grep -q 'oc-keep-trusted-clients' "$MRCONF" 2>/dev/null &&
+    awk '/^trusted_clients:/{t=1;next} t&&/^[ \t]+[^ \t#]/{n++;if($1!="0.0.0.0/0")bad=1;next} t{t=0} END{exit !(n==1&&!bad)}' "$MRCONF"; then
+    tmp=$MRCONF.oc-new
+    awk '/^trusted_clients:/{print;t=1;next}
+         t&&/^[ \t]+0\.0\.0\.0\/0[ \t]*$/{
+             n=split("10.0.0.0/8 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 FE80::/10 ::1/128",r," ")
+             for(i=1;i<=n;i++)print "  " r[i]; next}
+         {t=0;print}' "$MRCONF" > "$tmp" &&
+        grep -q '^  192\.168\.0\.0/16$' "$tmp" && mv "$tmp" "$MRCONF" &&
+        log_launcher "moonraker.conf: trusted_clients narrowed from 0.0.0.0/0 to private ranges"
+    rm -f "$tmp"
+fi
 [ -e "$OC/gcodes" ] || [ -L "$OC/gcodes" ] || ln -s /usr/data/gcodes "$OC/gcodes"
 mkdir -p "$OC/tmp"
 
