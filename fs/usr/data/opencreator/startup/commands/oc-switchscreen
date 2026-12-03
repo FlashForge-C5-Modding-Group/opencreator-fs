@@ -4,8 +4,9 @@
 #   oc-switchscreen grumpy     turn GrumpyScreen on, HelixScreen off
 #   oc-switchscreen helix      turn HelixScreen on, GrumpyScreen off
 # One screen at a time, as the installer sets it up: 40-grumpyscreen.sh and
-# 41-helixscreen.sh only start an executable binary, so the other one stays on
-# the printer, not executable. See config-docs/CREATOR5_SCREENS.md.
+# 41-helixscreen.sh only start the screen install.json's touchscreen names,
+# and only if its binary is executable; the other one stays on the printer,
+# not executable. See config-docs/CREATOR5_SCREENS.md.
 
 # The process patterns below are expanded unquoted: no globbing against files.
 set -f

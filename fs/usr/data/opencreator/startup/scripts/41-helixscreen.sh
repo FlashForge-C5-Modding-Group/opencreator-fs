@@ -1,6 +1,14 @@
 #!/bin/sh
 HELIX_DIR=/usr/data/helixscreen
 [ -x "$HELIX_DIR/bin/helix-screen" ] || exit 0
+# The touchscreen chosen at install or with oc-switchscreen (install.json).
+# An update from Moonraker's update manager makes a turned-off screen's binary
+# executable again, so the exec bit alone can't keep it off.
+choice=$(sed -n 's/^ *"touchscreen": *"\([^"]*\)".*/\1/p' /usr/data/opencreator/install.json 2>/dev/null | head -n 1)
+case $choice in
+    "" | helix) ;;
+    *) chmod 644 "$HELIX_DIR/bin/helix-screen"; exit 0 ;;
+esac
 # Static binaries; the stack's library path is not for them.
 unset LD_LIBRARY_PATH
 
