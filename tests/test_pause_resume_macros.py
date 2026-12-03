@@ -52,7 +52,7 @@ def make_printer(paused=False, homed="xyz", tool=1, x=120., sensor_error=None,
                      "extruder": "extruder%d" % tool if tool else "extruder"},
         "creator5_toolchanger": {
             "active_tool": tool, "sensor_error": sensor_error, "busy": busy,
-            "purge_x": 276.5, "purge_y": 257., "prep_approach_x": 250.,
+            "purge_x": 276., "purge_y": 257., "prep_approach_x": 250.,
             "prep_approach_y": 250., "purge_retract": 5., "travel_speed": 600.},
         "gcode_move": {"gcode_position": {"x": x, "y": 100., "z": z},
                        "homing_origin": {"z": 1.5}},
