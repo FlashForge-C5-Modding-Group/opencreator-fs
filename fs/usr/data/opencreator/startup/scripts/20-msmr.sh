@@ -123,15 +123,33 @@ point_cameras() {
     ' "$conf" > "$conf.tmp" && { cmp -s "$conf" "$conf.tmp" || cat "$conf.tmp" > "$conf"; } && rm -f "$conf.tmp"
     echo "$ip" > "$CAMERA_IP"
 }
+# A LAN on a public range (30.30.30.x and such) isn't in the private ranges
+# trusted_clients lists, and Fluidd/Mainsail would ask for a login nobody
+# has. Trust the /24 this printer is on, before each Moonraker start; a file
+# with "oc-keep-trusted-clients" is left alone.
+trust_own_subnet() {
+    conf=$OC/config/moonraker.conf
+    grep -q 'oc-keep-trusted-clients' "$conf" 2>/dev/null && return 0
+    grep -q '^trusted_clients:' "$conf" 2>/dev/null || return 0
+    ip=$(printer_ip)
+    case $ip in
+        ''|10.*|127.*|169.254.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) return 0 ;;
+    esac
+    net=${ip%.*}.0/24
+    awk -v net="$net" '/^trusted_clients:/{t=1;next} t&&/^[ \t]+[^ \t#]/{if($1==net)f=1;next} t{t=0} END{exit !f}' \
+        "$conf" && return 0
+    awk -v net="$net" '{print} /^trusted_clients:/{print "  " net}' "$conf" > "$conf.tmp" &&
+        cat "$conf.tmp" > "$conf" && log_launcher "moonraker.conf: trusting this printer's network $net"
+    rm -f "$conf.tmp"
+}
 
 log_launcher "Launching WebUI..."
 /usr/prog/nginx/sbin/nginx -p /usr/prog/nginx -c /usr/prog/nginx/conf/nginx.conf
 
-# Wi-Fi is joined before the startup scripts; its address can take a moment
-if grep -q '^\[webcam' "$OC/config/moonraker.conf" 2>/dev/null; then
-    i=0
-    while [ -z "$(printer_ip)" ] && [ "$i" -lt 20 ]; do sleep 1; i=$((i + 1)); done
-fi
+# Wi-Fi is joined before the startup scripts; its address can take a moment,
+# and the cameras and trusted_clients need it
+i=0
+while [ -z "$(printer_ip)" ] && [ "$i" -lt 20 ]; do sleep 1; i=$((i + 1)); done
 
 while true; do
     if [ -x "$MPY" ]; then
@@ -139,6 +157,7 @@ while true; do
             sh /usr/data/opencreator/plugin-manager/oc-plugin sync --only moonraker >> "$LAUNCHER_LOG" 2>&1
         [ -f "$REPO" ] && sh "$REPO" exclude >> "$LAUNCHER_LOG" 2>&1
         point_cameras
+        trust_own_subnet
         log_launcher "Launching Moonraker..."
         rm -rf "$OC/tmp"/*
         TMPDIR="$OC/tmp" "$MPY" "$MOONRAKER/moonraker/moonraker.py" -d "$OC"
