@@ -45,6 +45,16 @@ if ! grep -q 'oc-keep-trusted-clients' "$MRCONF" 2>/dev/null &&
         log_launcher "moonraker.conf: trusted_clients narrowed from 0.0.0.0/0 to private ranges"
     rm -f "$tmp"
 fi
+# 0.1.8 and earlier checked for updates once a week, only between 0 and 5 am.
+# Check daily, whenever the printer is on; a changed refresh_interval is left alone.
+if grep -q '^refresh_interval: 168$' "$MRCONF" 2>/dev/null &&
+    ! grep -q '^refresh_window:' "$MRCONF"; then
+    tmp=$MRCONF.oc-new
+    awk '/^refresh_interval: 168$/{print "refresh_interval: 24"; print "refresh_window: 0-23"; next} {print}' \
+        "$MRCONF" > "$tmp" && grep -q '^refresh_window: 0-23$' "$tmp" && mv "$tmp" "$MRCONF" &&
+        log_launcher "moonraker.conf: update checks now daily"
+    rm -f "$tmp"
+fi
 [ -e "$OC/gcodes" ] || [ -L "$OC/gcodes" ] || ln -s /usr/data/gcodes "$OC/gcodes"
 mkdir -p "$OC/tmp"
 
