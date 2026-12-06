@@ -21,12 +21,47 @@ merges the template's changes into your live config. It keeps:
 | --- | --- | --- |
 | Templates | every `.cfg` under `fs/usr/data/config/`, subfolders included (`AFC/`, `KAMP_LiTE/`), in the opencreator-fs checkout (`/usr/data/opencreator/opencreator-fs`) | every `.cfg` under `pi/config/`, subfolders included, and `pi/config/.fluidd-theme/*` in the opencreator-tunnel checkout |
 | Live config | `/usr/data/opencreator/klipper/config` | `~/printer_data/config` (`OC_UPDATER_CONFIG_DIR`) |
-| When | Watches the checkout every 60 s; applies each new commit | Once, each time Moonraker's update manager pulls opencreator-tunnel |
+| When | Watches the checkout every 60 s; what it does with a new commit depends on `updates.conf` (see [Update mode](#update-mode-soc)) | Once, each time Moonraker's update manager pulls opencreator-tunnel |
 | Also | Updates OpenCreator's own folders (startup scripts, firmwareExe launcher, Moonraker components, Fluidd layout, plugin manager, nginx snippets), Kalico and the MCU firmware | Pulls Klipper (`OC_UPDATER_KLIPPER_DIR`) |
 | Log | `/tmp/opencreator-updater.log` | the service's journal (`journalctl -u opencreator-updater`) |
 
 It doesn't restart Klipper (the automatic restart is commented out for now). After an
 update, restart the Klipper service yourself to load the new configs and code.
+
+## Update mode (SoC)
+
+`updates.conf` in the config folder says what happens when Moonraker's update
+manager downloads a new opencreator-fs commit (Update in Fluidd or Mainsail only
+downloads it into the checkout):
+
+```
+mode: manual
+```
+
+| Mode | |
+| --- | --- |
+| `off` | Nothing is installed, and the updater makes no network connections. For printers kept off the internet. `OC_UPDATE` is refused. |
+| `manual` | Nothing is installed until you run `OC_UPDATE`. A downloaded commit that isn't installed yet is reported once in the console. |
+| `auto` | Each new commit is installed right away (the behavior before `updates.conf`). |
+
+Installing covers everything below: configs, OpenCreator's own folders,
+Kalico and the MCU firmware. No file, or anything other than these three values,
+counts as `manual`; the updater writes the file with `mode: manual` when it's
+missing. It's read every minute, so a change takes effect without a reboot.
+
+`OC_UPDATE` (a macro, so a button in Fluidd and Mainsail) runs
+`startup/commands/oc-update`, which leaves `/tmp/opencreator-update.request` for
+the updater; the updater picks it up within a few seconds and does one full pass.
+The updater does the work rather than the macro's shell command, because an MCU
+flash restarts Klipper, which would stop a command Klipper started.
+
+- Refused while printing, or while Moonraker can't confirm the printer is idle,
+  so an update is never half applied.
+- A config conflict is merged again on each `OC_UPDATE` (on its own, a conflicted
+  commit is only retried once the configs change).
+- The result is reported in the console: done, or finished with problems (see
+  the log).
+- `soc --once` (below) ignores the mode: running it by hand is asking for it.
 
 ## How a config is merged
 
