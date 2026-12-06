@@ -35,19 +35,20 @@ manager downloads a new opencreator-fs commit (Update in Fluidd or Mainsail only
 downloads it into the checkout):
 
 ```
-mode: manual
+mode: auto
 ```
 
 | Mode | |
 | --- | --- |
 | `off` | Nothing is installed, and the updater makes no network connections. For printers kept off the internet. `OC_UPDATE` is refused. |
 | `manual` | Nothing is installed until you run `OC_UPDATE`. A downloaded commit that isn't installed yet is reported once in the console. |
-| `auto` | Each new commit is installed right away (the behavior before `updates.conf`). |
+| `auto` | Each new commit is installed right away. The default, and the behavior before `updates.conf`. |
 
 Installing covers everything below: configs, OpenCreator's own folders,
-Kalico and the MCU firmware. No file, or anything other than these three values,
-counts as `manual`; the updater writes the file with `mode: manual` when it's
-missing. It's read every minute, so a change takes effect without a reboot.
+Kalico and the MCU firmware. No file, or no `mode:` line, counts as `auto`; the
+updater writes the file with `mode: auto` when it's missing. A value other than
+these three counts as `manual`, so a typo never installs anything. It's read every
+minute, so a change takes effect without a reboot.
 
 `OC_UPDATE` (a macro, so a button in Fluidd and Mainsail) runs
 `startup/commands/oc-update`, which leaves `/tmp/opencreator-update.request` for

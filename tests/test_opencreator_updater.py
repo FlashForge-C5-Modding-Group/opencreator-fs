@@ -716,15 +716,21 @@ class UpdateModeTest(unittest.TestCase):
     def log(self):
         return (self.tmp / "log").read_text()
 
-    def test_missing_file_is_written_and_means_manual(self):
-        self.assertEqual(self.s.mode(), "manual")
-        self.assertIn("mode: manual", (self.config / "updates.conf").read_text())
+    def test_missing_file_is_written_and_means_auto(self):
+        self.assertEqual(self.s.mode(), "auto")
+        self.assertIn("mode: auto", (self.config / "updates.conf").read_text())
         self.assertNotIn("no mode set", self.log())
 
-    def test_unknown_value_is_manual(self):
-        for text in ("mode: yes\n", "mode:\n", "# nothing\n", "mode = AUTO\n"):
+    def test_no_mode_is_auto(self):
+        for text in ("mode:\n", "# nothing\n", ""):
             self.set_mode(text)
-            self.assertEqual(self.s.mode(), "auto" if "AUTO" in text else "manual", text)
+            self.assertEqual(self.s.mode(), "auto", text)
+
+    def test_unknown_value_is_manual(self):
+        for text, want in (("mode: yes\n", "manual"), ("mode: manaul\n", "manual"),
+                           ("mode = AUTO\n", "auto"), ("  mode: Off\n", "off")):
+            self.set_mode(text)
+            self.assertEqual(self.s.mode(), want, text)
         self.assertIn("'yes' isn't off, manual or auto", self.log())
 
     def test_off_does_nothing(self):
