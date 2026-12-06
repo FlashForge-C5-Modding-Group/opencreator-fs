@@ -179,6 +179,24 @@ class UpdaterTest(unittest.TestCase):
         self.assertEqual(self.run_merge(), (True, []))
         self.assertEqual(self.live().read_bytes(), V2 + SAVE)
 
+    def test_missing_base_recovered_with_the_plugin_include(self):
+        # oc_plugin.py adds the include line ahead of SAVE_CONFIG, rewriting the
+        # blank lines there, before the updater ever saved a base
+        self.commit(p=V1 + b"\n")
+        self.live().write_bytes(V1 + b"\n[include plugins/*.cfg]\n\n" + SAVE)
+        self.commit(p=V2 + b"\n")
+        self.assertEqual(self.run_merge(), (True, []))
+        self.assertEqual(self.live().read_bytes(), V2 + b"\n[include plugins/*.cfg]\n\n" + SAVE)
+        self.assertEqual(self.base(), V2 + b"\n")
+
+    def test_plugin_include_doesnt_hide_other_edits(self):
+        self.commit(p=V1)
+        mine = V1.replace(b"z: 1", b"z: 7") + b"\n[include plugins/*.cfg]\n"
+        self.live().write_bytes(mine)
+        self.commit(p=V2)
+        self.assertEqual(self.run_merge()[1], ["p.cfg"])
+        self.assertEqual(self.live().read_bytes(), mine)
+
     def test_missing_base_and_own_edits_left_alone(self):
         self.commit(p=V1)
         mine = V1.replace(b"z: 1", b"z: 7")
