@@ -1,18 +1,37 @@
 #!/bin/sh
-# Cancel-during-print-start installer (Creator 5, SoC mode). Run as root:  sh oc_cancel_now_install.sh
-# Safe to re-run: links are overwritten, config sections added only if missing.
-# Override any path with an environment variable (see below).
+# Cancel-during-print-start installer for the Creator 5: works in SoC mode
+# (run as root on the printer) and in Tunneled mode (run as your normal user
+# on the SBC). Safe to re-run: links are overwritten, config sections are
+# added only if missing.  Run:  sh oc_cancel_now_install.sh
+# Any path can be overridden with an environment variable (see below).
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 
-DEST=${DEST:-/usr/data/opencreator/moonraker}
-KLIPPER_EXTRAS=${KLIPPER_EXTRAS:-/usr/data/opencreator/klipper/klipper/klippy/extras}
-MOONRAKER_COMPONENTS=${MOONRAKER_COMPONENTS:-/usr/prog/moonraker/moonraker/moonraker/components}
-KLIPPER_CFG_DIR=${KLIPPER_CFG_DIR:-/usr/data/opencreator/klipper/config}
+if [ -d /usr/data/opencreator/klipper ]; then
+  MODE=soc
+  D_DEST=/usr/data/opencreator/moonraker
+  D_EXTRAS=/usr/data/opencreator/klipper/klipper/klippy/extras
+  D_COMP=/usr/prog/moonraker/moonraker/moonraker/components
+  D_CFG=/usr/data/opencreator/klipper/config
+else
+  MODE=tunneled
+  D_DEST=$HOME/opencreator-tunnel/pi/moonraker
+  D_EXTRAS=$HOME/klipper/klippy/extras
+  D_COMP=$HOME/moonraker/moonraker/components
+  D_CFG=$HOME/printer_data/config
+fi
+DEST=${DEST:-$D_DEST}
+KLIPPER_EXTRAS=${KLIPPER_EXTRAS:-$D_EXTRAS}
+MOONRAKER_COMPONENTS=${MOONRAKER_COMPONENTS:-$D_COMP}
+KLIPPER_CFG_DIR=${KLIPPER_CFG_DIR:-$D_CFG}
 
 say() { echo "[oc-cancel-now] $*"; }
 die() { echo "[oc-cancel-now] ERROR: $*" >&2; exit 1; }
 
+say "mode: $MODE"
+if [ "$MODE" = tunneled ] && [ "$(id -u)" = 0 ]; then
+  die "in Tunneled mode run this as your normal user (not root / sudo)"
+fi
 [ -d "$KLIPPER_EXTRAS" ] || die "Klipper extras folder not found: $KLIPPER_EXTRAS"
 [ -d "$MOONRAKER_COMPONENTS" ] || die "Moonraker components folder not found: $MOONRAKER_COMPONENTS"
 [ -d "$KLIPPER_CFG_DIR" ] || die "Klipper config folder not found: $KLIPPER_CFG_DIR"
@@ -35,6 +54,16 @@ say "link: $T"
 rm -f "$MOONRAKER_COMPONENTS/__pycache__/opencreator_cancel.cpython-"*.pyc
 rm -f "$KLIPPER_EXTRAS/__pycache__/oc_cancel_now.cpython-"*.pyc
 
+# keep the Klipper git repo clean for Moonraker's update manager
+KDIR=$(dirname "$(dirname "$KLIPPER_EXTRAS")")
+if [ -d "$KDIR/.git" ] && command -v git >/dev/null 2>&1; then
+  EX=$(git -C "$KDIR" rev-parse --git-path info/exclude 2>/dev/null)
+  case "$EX" in /*) ;; *) EX="$KDIR/$EX" ;; esac
+  if [ -n "$EX" ] && ! grep -qs '^klippy/extras/oc_cancel_now.py$' "$EX"; then
+    mkdir -p "$(dirname "$EX")" && echo 'klippy/extras/oc_cancel_now.py' >> "$EX" && say "git: link hidden from $KDIR status"
+  fi
+fi
+
 # --- 3. Klipper section [oc_cancel_now] -----------------------------------
 if grep -rqs '^\[oc_cancel_now\]' "$KLIPPER_CFG_DIR" --include='*.cfg'; then
   say "Klipper: [oc_cancel_now] already present, left as is"
@@ -54,7 +83,7 @@ if [ -z "$M" ]; then
   M=$(ps 2>/dev/null | grep '[m]oonraker' | sed -n 's/.* -c \([^ ]*\).*/\1/p' | head -n1)
 fi
 if [ -z "$M" ] || [ ! -f "$M" ]; then
-  for f in "$KLIPPER_CFG_DIR/moonraker.conf" /usr/data/config/moonraker.conf; do
+  for f in "$KLIPPER_CFG_DIR/moonraker.conf" "$HOME/printer_data/config/moonraker.conf" /usr/data/config/moonraker.conf; do
     [ -f "$f" ] && { M="$f"; break; }
   done
 fi
@@ -67,4 +96,8 @@ else
   say "Moonraker: added [opencreator_cancel] to $M"
 fi
 
-say "DONE. Now restart Klipper and Moonraker (or reboot the printer)."
+if [ "$MODE" = tunneled ]; then
+  say "DONE. Now run: sudo systemctl restart moonraker klipper"
+else
+  say "DONE. Now restart Klipper and Moonraker (or reboot the printer)."
+fi
