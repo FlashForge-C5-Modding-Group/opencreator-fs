@@ -52,7 +52,7 @@ def make_printer(paused=False, homed="xyz", tool=1, x=120., sensor_error=None,
                      "extruder": "extruder%d" % tool if tool else "extruder"},
         "creator5_toolchanger": {
             "active_tool": tool, "sensor_error": sensor_error, "busy": busy,
-            "purge_x": 276.5, "purge_y": 257., "prep_approach_x": 250.,
+            "purge_x": 276., "purge_y": 257., "prep_approach_x": 250.,
             "prep_approach_y": 250., "purge_retract": 5., "travel_speed": 600.},
         "gcode_move": {"gcode_position": {"x": x, "y": 100., "z": z},
                        "homing_origin": {"z": 1.5}},
@@ -199,8 +199,8 @@ class ResumeMacroTest(unittest.TestCase):
         lines = self.resume()
         expected = [
             "SET_HEATER_TEMPERATURE HEATER=extruder1 TARGET=220.0",
-            "SET_HEATER_TEMPERATURE HEATER=extruder3 TARGET=150.0",
             "TEMPERATURE_WAIT SENSOR=extruder1 MINIMUM=218.0",
+            "SET_HEATER_TEMPERATURE HEATER=extruder3 TARGET=150.0",
             "TEMPERATURE_WAIT SENSOR=extruder3 MINIMUM=148.0",
             "C5_TOOL_PURGE LENGTH=20.0",
             "_C5_RESUME_FAN_BLAST",
@@ -218,6 +218,21 @@ class ResumeMacroTest(unittest.TestCase):
         self.assertFalse(trips(lines))
         self.assertNotIn("HEATER=extruder TARGET", " ".join(lines))
         self.assertEqual(z_moves(lines), [])
+
+    def test_four_tools_heat_two_at_a_time(self):
+        # all four at once overloads the power supply
+        lines = self.resume(state={"temps": [210.0, 220.0, 230.0, 240.0]})
+        heat = [l for l in lines if l.startswith(("SET_HEATER_TEMPERATURE HEATER=extruder",
+                                                  "TEMPERATURE_WAIT SENSOR=extruder"))]
+        self.assertEqual(heat, [
+            "SET_HEATER_TEMPERATURE HEATER=extruder TARGET=210.0",
+            "SET_HEATER_TEMPERATURE HEATER=extruder1 TARGET=220.0",
+            "TEMPERATURE_WAIT SENSOR=extruder MINIMUM=208.0",
+            "TEMPERATURE_WAIT SENSOR=extruder1 MINIMUM=218.0",
+            "SET_HEATER_TEMPERATURE HEATER=extruder2 TARGET=230.0",
+            "SET_HEATER_TEMPERATURE HEATER=extruder3 TARGET=240.0",
+            "TEMPERATURE_WAIT SENSOR=extruder2 MINIMUM=228.0",
+            "TEMPERATURE_WAIT SENSOR=extruder3 MINIMUM=238.0"])
 
     def test_refuses_when_z_is_lost(self):
         with self.assertRaisesRegex(RuntimeError, "Z lost"):

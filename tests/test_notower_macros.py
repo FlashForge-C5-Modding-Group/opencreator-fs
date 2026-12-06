@@ -87,6 +87,8 @@ class NotowerPurgeTests(unittest.TestCase):
             "configfile": {"settings": {"extruder1": {"filament_diameter": 1.75}}},
             "extruder1": {"target": target},
             "fan_generic fanM106": {"speed": 0.4},
+            "creator5_toolchanger": {"prep_approach_x": 250.0,
+                                     "prep_approach_y": 250.0},
         }
         return render(START_CONFIG, "gcode_macro _OC_NOTOWER_PURGE", printer,
                       {"T": "1"})
@@ -108,12 +110,16 @@ class NotowerPurgeTests(unittest.TestCase):
         self.assertTrue(all(line.endswith(" F249") for line in out
                             if line.startswith("G1 E") and "E-" not in line))
         # Part fan at full from the first purge move, back to the print's speed
-        # as the retract ends, then straight out of the bucket: no waiting
+        # as the retract ends, then straight out of the bucket: no waiting.
+        # It leaves through prep_approach, the way it came in, so AFC's
+        # straight line back to the print starts clear of the bucket corner
         first_move = next(i for i, line in enumerate(out) if line.startswith("G1 E"))
         self.assertLess(out.index("SET_FAN_SPEED FAN=fanM106 SPEED=1"), first_move)
-        self.assertEqual(out[-4:], ["G1 E-1.0 F1200",
+        self.assertEqual(out[-6:], ["G1 E-1.0 F1200",
                                     "SET_FAN_SPEED FAN=fanM106 SPEED=0.4",
                                     "C5_LEAVE_PURGE_BUCKET",
+                                    "G90",
+                                    "G1 X250.000 Y250.000 F18000",
                                     "RESTORE_GCODE_STATE NAME=OC_NOTOWER"])
         self.assertEqual([line for line in out if line.startswith(("G4", "M400"))], [])
 

@@ -28,6 +28,33 @@ for component in opencreator_3mf opencreator_machine opencreator_cancel; do
     grep -q "^\[$component\]" "$OC/config/moonraker.conf" ||
         printf '\n[%s]\n' "$component" >> "$OC/config/moonraker.conf"
 done
+# 0.1.1 and earlier shipped trusted_clients 0.0.0.0/0: every IPv4 host,
+# including ones routed in from outside the LAN, got root through the API.
+# Narrow the untouched default to private ranges once; a file that lists
+# anything else, or contains "oc-keep-trusted-clients", is left alone.
+MRCONF=$OC/config/moonraker.conf
+if ! grep -q 'oc-keep-trusted-clients' "$MRCONF" 2>/dev/null &&
+    awk '/^trusted_clients:/{t=1;next} t&&/^[ \t]+[^ \t#]/{n++;if($1!="0.0.0.0/0")bad=1;next} t{t=0} END{exit !(n==1&&!bad)}' "$MRCONF"; then
+    tmp=$MRCONF.oc-new
+    awk '/^trusted_clients:/{print;t=1;next}
+         t&&/^[ \t]+0\.0\.0\.0\/0[ \t]*$/{
+             n=split("10.0.0.0/8 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 FE80::/10 ::1/128",r," ")
+             for(i=1;i<=n;i++)print "  " r[i]; next}
+         {t=0;print}' "$MRCONF" > "$tmp" &&
+        grep -q '^  192\.168\.0\.0/16$' "$tmp" && mv "$tmp" "$MRCONF" &&
+        log_launcher "moonraker.conf: trusted_clients narrowed from 0.0.0.0/0 to private ranges"
+    rm -f "$tmp"
+fi
+# 0.1.8 and earlier checked for updates once a week, only between 0 and 5 am.
+# Check daily, whenever the printer is on; a changed refresh_interval is left alone.
+if grep -q '^refresh_interval: 168$' "$MRCONF" 2>/dev/null &&
+    ! grep -q '^refresh_window:' "$MRCONF"; then
+    tmp=$MRCONF.oc-new
+    awk '/^refresh_interval: 168$/{print "refresh_interval: 24"; print "refresh_window: 0-23"; next} {print}' \
+        "$MRCONF" > "$tmp" && grep -q '^refresh_window: 0-23$' "$tmp" && mv "$tmp" "$MRCONF" &&
+        log_launcher "moonraker.conf: update checks now daily"
+    rm -f "$tmp"
+fi
 [ -e "$OC/gcodes" ] || [ -L "$OC/gcodes" ] || ln -s /usr/data/gcodes "$OC/gcodes"
 mkdir -p "$OC/tmp"
 
@@ -96,15 +123,33 @@ point_cameras() {
     ' "$conf" > "$conf.tmp" && { cmp -s "$conf" "$conf.tmp" || cat "$conf.tmp" > "$conf"; } && rm -f "$conf.tmp"
     echo "$ip" > "$CAMERA_IP"
 }
+# A LAN on a public range (30.30.30.x and such) isn't in the private ranges
+# trusted_clients lists, and Fluidd/Mainsail would ask for a login nobody
+# has. Trust the /24 this printer is on, before each Moonraker start; a file
+# with "oc-keep-trusted-clients" is left alone.
+trust_own_subnet() {
+    conf=$OC/config/moonraker.conf
+    grep -q 'oc-keep-trusted-clients' "$conf" 2>/dev/null && return 0
+    grep -q '^trusted_clients:' "$conf" 2>/dev/null || return 0
+    ip=$(printer_ip)
+    case $ip in
+        ''|10.*|127.*|169.254.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) return 0 ;;
+    esac
+    net=${ip%.*}.0/24
+    awk -v net="$net" '/^trusted_clients:/{t=1;next} t&&/^[ \t]+[^ \t#]/{if($1==net)f=1;next} t{t=0} END{exit !f}' \
+        "$conf" && return 0
+    awk -v net="$net" '{print} /^trusted_clients:/{print "  " net}' "$conf" > "$conf.tmp" &&
+        cat "$conf.tmp" > "$conf" && log_launcher "moonraker.conf: trusting this printer's network $net"
+    rm -f "$conf.tmp"
+}
 
 log_launcher "Launching WebUI..."
 /usr/prog/nginx/sbin/nginx -p /usr/prog/nginx -c /usr/prog/nginx/conf/nginx.conf
 
-# Wi-Fi is joined before the startup scripts; its address can take a moment
-if grep -q '^\[webcam' "$OC/config/moonraker.conf" 2>/dev/null; then
-    i=0
-    while [ -z "$(printer_ip)" ] && [ "$i" -lt 20 ]; do sleep 1; i=$((i + 1)); done
-fi
+# Wi-Fi is joined before the startup scripts; its address can take a moment,
+# and the cameras and trusted_clients need it
+i=0
+while [ -z "$(printer_ip)" ] && [ "$i" -lt 20 ]; do sleep 1; i=$((i + 1)); done
 
 while true; do
     if [ -x "$MPY" ]; then
@@ -112,6 +157,7 @@ while true; do
             sh /usr/data/opencreator/plugin-manager/oc-plugin sync --only moonraker >> "$LAUNCHER_LOG" 2>&1
         [ -f "$REPO" ] && sh "$REPO" exclude >> "$LAUNCHER_LOG" 2>&1
         point_cameras
+        trust_own_subnet
         log_launcher "Launching Moonraker..."
         rm -rf "$OC/tmp"/*
         TMPDIR="$OC/tmp" "$MPY" "$MOONRAKER/moonraker/moonraker.py" -d "$OC"

@@ -120,6 +120,32 @@ class UpdaterTest(unittest.TestCase):
         self.assertEqual(self.base(), V2)
         self.assertFalse((self.config / "p.cfg.conflict").exists())
 
+    def test_urgent_drops_the_templates_own_save_config(self):
+        tsave = SAVE.replace(b"21.0", b"99.0")   # the template's default calibration
+        self.commit(p=V1 + tsave)
+        self.run_merge(); self.updater().record_success([])
+        self.live().write_bytes(V1.replace(b"y: 1", b"y: 5") + SAVE)
+        self.commit(p=V2 + tsave)
+        u = self.updater()
+        try:
+            self.assertEqual(u.merge_configs(self.repo / REL, urgent=True), (True, []))
+        finally:
+            u.cleanup()
+        self.assertEqual(self.live().read_bytes(), V2 + b"\n" + SAVE)
+
+    def test_repair_keeps_the_last_save_config(self):
+        tsave = SAVE.replace(b"21.0", b"99.0")
+        broken = V2 + tsave + b"\n" + SAVE
+        self.live().write_bytes(broken)
+        (self.config / ".opencreator-updater" / "base").mkdir(parents=True)
+        (self.config / ".opencreator-updater" / "base" / "p.cfg").write_bytes(broken)  # bases left alone
+        self.updater().repair_save_config()
+        self.assertEqual(self.live().read_bytes(), V2 + SAVE)
+        self.assertEqual((self.config / "p.cfg.before-save-fix").read_bytes(), broken)
+        self.assertEqual(self.base(), broken)
+        self.updater().repair_save_config()          # one block: nothing to do
+        self.assertEqual(self.live().read_bytes(), V2 + SAVE)
+
     def test_urgent_flag_counts_until_applied(self):
         self.commit(p=V1)
         u = self.updater()
@@ -132,6 +158,11 @@ class UpdaterTest(unittest.TestCase):
         self.assertFalse(u.urgent())
         self.commit("not--urgent", p=V2)       # only the whole word counts
         self.assertFalse(u.urgent())
+        # a message that only mentions the flag doesn't count (4eee2c4's subject)
+        self.commit("updater: --urgent takes the update over conflicts, restarts itself -nover", p=V1)
+        self.assertFalse(u.urgent())
+        self.commit("fix it --urgent -nover", p=V2)
+        self.assertTrue(u.urgent())
 
     def test_crlf_live_merges(self):
         self.commit(p=V1)
@@ -377,6 +408,7 @@ class McuSyncTest(unittest.TestCase):
         self.s = up.SocUpdater(config_dir=self.tmp / "config", clone=self.tmp / "clone",
                                ocdir=self.tmp / "oc", log_path=self.tmp / "log")
         self.s.api = self.api
+        self.s.live_flash = True
 
     def api(self, path, method="GET", body=None, timeout=10):
         if "print_stats" in path:
@@ -477,6 +509,29 @@ class McuSyncTest(unittest.TestCase):
         self.s.sync_mcu()
         self.assertEqual((pending / "flash.sh").read_text(), "installer\n")
         self.assertFalse((pending / "eBoard.hex").exists())
+        # Nor flashed live while the power-on flash is queued
+        self.assertEqual(self.flashed_sets(), [])
+
+    def test_stock_kernel_queues_for_power_on(self):
+        self.hexes(**{"eBoard.hex": b"e1", "mainBoardGD.hex": b"m1"})
+        self.set_flasher()
+        self.stock_tools()
+        self.s.live_flash = False
+        self.s.sync_mcu()
+        self.s.sync_mcu()
+        self.assertEqual(self.flashed_sets(), [])
+        pending = self.tmp / "oc" / "mcu-flash-pending"
+        self.assertEqual(sorted(p.name for p in pending.iterdir()),
+                         ["IAPCommand", "ISPCommand", "SHA256SUMS", "eBoard.hex",
+                          "flash.sh", "mainBoardGD.hex"])
+        self.assertEqual((self.tmp / "log").read_text().count("staged for flashing"), 1)
+        # The power-on flash clears the folder: the same files aren't queued again
+        shutil.rmtree(pending)
+        self.s.sync_mcu()
+        self.assertFalse(pending.exists())
+        self.hexes(**{"eBoard.hex": b"e2"})
+        self.s.sync_mcu()
+        self.assertTrue((pending / "flash.sh").exists())
 
     def test_not_during_a_print(self):
         self.hexes(**{"eBoard.hex": b"e1"})

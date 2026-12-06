@@ -12,7 +12,8 @@ DIR=/usr/data/opencreator/startup/usb-modules
 LOG=/usr/data/logs/usb.log
 say() { echo "$(date '+%F %T') $*" >> "$LOG"; }
 
-kernel=$(ls /usr/prog/PROGRAM/kernel/ 2>/dev/null | head -n 1)
+. "$(dirname "$0")/../kernel-package.sh"
+kernel=$(kernel_package)
 if [ -e /proc/config.gz ]; then
     # FlashForge's kernels have no IKCONFIG; c5-kernel has /proc/config.gz
     say "custom kernel $(uname -r): drivers built in, no modules loaded"

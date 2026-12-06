@@ -110,7 +110,7 @@ class MenusTest(unittest.TestCase):
         self.assertEqual(run("LOAD_MENU", printer(homed="")), ["_MENU_NEED_HOME MENU=LOAD_MENU"])
 
     def test_calibration_menus_refuse_while_printing(self):
-        for name in ("SHAPER_MENU", "SHAPER_GRAPH_MENU", "VFA_MENU", "LEVEL_SAVE_MENU",
+        for name in ("SHAPER_MENU", "SHAPER_GRAPH_MENU", "VFA_MENU", "VFA_GRAPH_MENU", "LEVEL_SAVE_MENU",
                      "TOOL_OFFSETS_MENU"):
             with self.assertRaises(Raised):
                 run(name, printer(state="printing"))

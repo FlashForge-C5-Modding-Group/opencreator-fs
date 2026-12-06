@@ -12,11 +12,31 @@ correction with the toolhead accelerometer:
 4. Runs `MCLIB_RIPPLE_CALIBRATE` for stepper_x, then stepper_y (Kalico
    `mclib_ripple`, about two and a half minutes a motor), docks T0 and runs
    `SAVE_CONFIG`, which writes `vfa_<n>` and `vfa_delay` under
-   `[mclib stepper_x]` / `[mclib stepper_y]` and restarts Klipper.
+   `[mclib stepper_x]` / `[mclib stepper_y]` and restarts Klipper. Each motor
+   starts with a quick sweep (20 speeds over 10-150 mm/s, about 35 s) and is
+   calibrated at the up to 4 speeds where it vibrates most; usually where its
+   harmonics cross the frame resonance (around 13, 27, 50-55 and 95 mm/s on a
+   Creator 5 Pro). With nothing clearly above noise it uses 8, 15, 30, 60 and
+   120 mm/s.
 
 `AXIS=X` or `AXIS=Y` calibrates one motor; the other keeps its correction.
 `SAVE=0` leaves saving for later. The board fans are held at 50% while it
 measures (`fan_hold` in `[mclib_ripple]`).
+
+**VFA + Graphs** (`VFA_GRAPH_MENU`, or `VFA_MOTORS_GRAPH` in the console) does
+the same, and measures each motor across 10-150 mm/s
+(`MCLIB_RIPPLE_SWEEP`, harmonics 1, 2, 4, 6, 8) just before and just after its
+calibration. With the tool docked, `vfa_graph.py` draws
+`config/vfa/vfa_stepper_x.png` and `vfa_stepper_y.png`: each harmonic's ripple
+at every speed in both directions, before and after (readings within the
+measurement noise marked hollow), and each harmonic over all speeds above its
+noise level. It takes about 8 minutes. One measurement repeated varies by about
+10-30% at low speeds, where the frame resonates, so small differences there
+are noise.
+
+Both are in Fluidd's Calibrations. Printers set up before a macro was added to
+`fluidd/macros.json` get it there at the next start (`fluidd_macros.py`, run
+by `25-fluidd-macros.sh`); macros already placed stay where they are.
 
 Corrections saved before the lag-compensated mainboard firmware
 (`ripple_<n>`) are ignored. While a motor has only those, Kalico lists a

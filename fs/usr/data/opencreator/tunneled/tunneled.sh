@@ -17,6 +17,8 @@ sh "$SCRIPTS/05-entfix.sh"
 sh "$SCRIPTS/06-sftp.sh"
 # USB Ethernet (and usb-serial where the kernel lacks it, before c5_socat looks for it)
 sh "$SCRIPTS/07-usb.sh"
+# eMMC at 100 MHz on FlashForge's kernels
+sh "$SCRIPTS/09-emmc-clock.sh" > /tmp/09-emmc-clock.sh.log 2>&1 &
 # No clock battery: set the clock from the network (it keeps doing so in the background), so
 # git's HTTPS and plugins see the right date. Not with FlashForge's libraries.
 (unset LD_LIBRARY_PATH; sh "$SCRIPTS/02-fixtime.sh")

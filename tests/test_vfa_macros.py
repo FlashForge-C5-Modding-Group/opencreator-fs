@@ -66,6 +66,30 @@ class VfaMacroTest(unittest.TestCase):
         self.assertEqual(steppers(lines, "MCLIB_RIPPLE_CALIBRATE"), ["stepper_y"])
         self.assertNotIn("SAVE_CONFIG", lines)
 
+    def test_graph_measures_around_each_calibration_and_draws_after_docking(self):
+        self.assertEqual(run("VFA_MOTORS_GRAPH"), ["VFA_MOTORS GRAPH=1 AXIS=XY SAVE=1"])
+        self.assertEqual(run("VFA_MOTORS", GRAPH="1"), ["G28", "_VFA_MOTORS_RUN AXIS=XY SAVE=1 GRAPH=1"])
+        lines = run("_VFA_MOTORS_RUN", AXIS="XY", SAVE="1", GRAPH="1")
+        for a in ("x", "y"):
+            motor = [l for l in lines if "stepper_%s" % a in l]
+            self.assertEqual(motor[:3], [
+                "MCLIB_RIPPLE_SWEEP STEPPER=stepper_%s HARMONICS=1,2,4,6,8 NAME=before" % a,
+                "MCLIB_RIPPLE_CALIBRATE STEPPER=stepper_%s" % a,
+                "MCLIB_RIPPLE_SWEEP STEPPER=stepper_%s HARMONICS=1,2,4,6,8 NAME=after" % a])
+        graphs = [i for i, l in enumerate(lines) if l.startswith("RUN_SHELL_COMMAND CMD=oc_vfa_graph")]
+        self.assertEqual([lines[i] for i in graphs], ['RUN_SHELL_COMMAND CMD=oc_vfa_graph PARAMS="stepper_x"',
+                                                      'RUN_SHELL_COMMAND CMD=oc_vfa_graph PARAMS="stepper_y"'])
+        # drawn with the tool docked, then saved
+        self.assertTrue(all(i > lines.index("AFC_UNSELECT_TOOL") for i in graphs))
+        self.assertEqual(lines[-1], "SAVE_CONFIG")
+
+    def test_without_graph_there_are_no_sweeps_or_graphs(self):
+        lines = run("_VFA_MOTORS_RUN", AXIS="XY", SAVE="1")
+        self.assertFalse([l for l in lines if "SWEEP" in l or "oc_vfa_graph" in l])
+        graph_one = run("_VFA_MOTORS_RUN", AXIS="Y", SAVE="0", GRAPH="1")
+        self.assertEqual([l for l in graph_one if "oc_vfa_graph" in l],
+                         ['RUN_SHELL_COMMAND CMD=oc_vfa_graph PARAMS="stepper_y"'])
+
     def test_graph_is_passed_to_each_motors_calibration(self):
         lines = run("STEPPER_RESONANCE_FACTORY_CALIBRATE", AXIS="XY", GRAPH="1")
         self.assertIn("STEPPER_RESONANCE_AUTO_CALIBRATE STEPPER=stepper_x GRAPH=1", lines)

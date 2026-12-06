@@ -46,6 +46,54 @@ if [ -d "$REPO/.git" ]; then
     fi
 fi
 
+# The socat bridge comes from opencreator-tunnel; the installer only copies it once. Bring it up
+# to date the same way (Python 3.8 syntax check, identify_monitor rebuilt when its source
+# changed). The running bridge keeps the old one until it restarts: tunneled.sh starts the new
+# one at the next boot. Not restarted here, since nothing on the SoC can tell it isn't printing.
+BRIDGE=/usr/prog/c5-tunnel-socat
+TUNNEL=/usr/data/opencreator/opencreator-tunnel
+if [ -d "$BRIDGE" ]; then
+    if [ -d "$TUNNEL/.git" ]; then
+        git -C "$TUNNEL" fetch --quiet --depth 1 origin main &&
+            git -C "$TUNNEL" reset --quiet --hard FETCH_HEAD
+    else
+        rm -rf "$TUNNEL"
+        git clone --quiet --depth 1 https://github.com/FlashForge-C5-Modding-Group/opencreator-tunnel.git "$TUNNEL"
+    fi
+    SRC=$TUNNEL/printer-socat
+    if [ ! -f "$SRC/c5_socat.py" ]; then
+        echo "oc-tunneled: couldn't download opencreator-tunnel; the socat bridge is left as it is"
+    else
+        bridge_changed=
+        if ! cmp -s "$SRC/c5_socat.py" "$BRIDGE/c5_socat.py"; then
+            if LD_LIBRARY_PATH=/usr/prog/Python-3.8.2/lib:/usr/prog/openssl-1.0.2d/lib:/usr/prog/libffi-3.4.4/lib \
+                /usr/prog/Python-3.8.2/bin/python3 -c 'import ast,sys; ast.parse(open(sys.argv[1]).read())' "$SRC/c5_socat.py"; then
+                cp "$SRC/c5_socat.py" "$BRIDGE/c5_socat.py.new" && chmod 755 "$BRIDGE/c5_socat.py.new" &&
+                    mv -f "$BRIDGE/c5_socat.py.new" "$BRIDGE/c5_socat.py" && bridge_changed=1
+            else
+                echo "oc-tunneled: the new c5_socat.py fails the Python 3.8 check; the bridge is left as it is"
+            fi
+        fi
+        if [ -f "$SRC/identify_monitor.c" ] && ! cmp -s "$SRC/identify_monitor.c" "$BRIDGE/identify_monitor.c"; then
+            if /opt/bin/gcc -std=c99 -O2 -Wall -Wextra -Werror \
+                -o "$BRIDGE/identify_monitor.new" "$SRC/identify_monitor.c"; then
+                chmod 755 "$BRIDGE/identify_monitor.new"
+                mv -f "$BRIDGE/identify_monitor.new" "$BRIDGE/identify_monitor"
+                cp "$SRC/identify_monitor.c" "$BRIDGE/identify_monitor.c"
+                bridge_changed=1
+            else
+                rm -f "$BRIDGE/identify_monitor.new"
+                echo "oc-tunneled: identify_monitor didn't build; the old one is kept"
+            fi
+        fi
+        if [ -n "$bridge_changed" ]; then
+            echo "socat bridge: updated from opencreator-tunnel $(git -C "$TUNNEL" rev-parse --short HEAD); reboot the printer to run it"
+        else
+            echo "socat bridge: already up to date"
+        fi
+    fi
+fi
+
 for py in /usr/data/python-hf/bin/python3 /opt/bin/python3; do
     [ -x "$py" ] && exec "$py" "$UPDATER" soc --tunneled --stdout
 done

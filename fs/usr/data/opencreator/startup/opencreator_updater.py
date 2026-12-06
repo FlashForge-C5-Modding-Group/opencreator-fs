@@ -27,11 +27,12 @@ from pathlib import Path
 # re-recover bases from git history, after some installs got wrong ones).
 MERGE_VERSION = "2"
 SAVE_CONFIG = re.compile(rb"^#\*# <-* SAVE_CONFIG -*>", re.M)
-# "--urgent" in an opencreator-fs commit message: configs that conflict take
-# the update anyway (the user's copy is kept as <file>.mine). For fixes a
-# half-merged config would break, like a macro one file calls and a
-# conflicted file defines.
-URGENT = re.compile(rb"(^|\s)--urgent(\s|$)")
+# "--urgent" at the end of a line of an opencreator-fs commit message (also
+# "--urgent -nover"): configs that conflict take the update anyway (the user's
+# copy is kept as <file>.mine). For fixes a half-merged config would break,
+# like a macro one file calls and a conflicted file defines. Only at the end
+# of a line, so a message that merely mentions the flag doesn't trigger it.
+URGENT = re.compile(rb"(^|\s)--urgent([ \t]+-nover)?[ \t]*$", re.M)
 MOONRAKER = "http://127.0.0.1:7125"
 
 # printer SoC
@@ -58,10 +59,11 @@ MCU_BOARDS = {"eBoard.hex": "mcu eboard", "heaterBoard.hex": "mcu eheaterboard",
               "levelBoard.hex": "mcu levelboard", "mainBoardGD.hex": "mcu"}
 MCU_FLASH_TIMEOUT = 900
 STOCK_CONTROL = Path("/usr/prog/PROGRAM/control")
-# A failed live flash is handed to startup.sh, which runs this at power-on
-# while the boards still sit in their bootloader.
+# A flash that can't run live (FlashForge's kernels) or failed live is handed
+# to startup.sh, which runs this at power-on while the boards still sit in
+# their bootloader.
 BOOT_FLASH_SH = r"""#!/bin/sh
-# Written by the OpenCreator updater after a live MCU flash failed.
+# Written by the OpenCreator updater: an MCU flash queued for power-on.
 DIR=/usr/data/opencreator/mcu-flash-pending
 LOG=/usr/data/logs/oc-mcu-flash-pending.log
 say() { echo "$(date '+%F %T') $*" >> "$LOG"; }
@@ -372,10 +374,32 @@ class Updater:
         m = SAVE_CONFIG.search(data)
         new = tmpl
         if m:
-            new = tmpl.rstrip(b"\n") + b"\n\n" + data[m.start():]
+            # The template's own SAVE_CONFIG block (defaults for a new install)
+            # gives way to the printer's calibration: one block, not two.
+            new = normalize(tmpl).rstrip(b"\n") + b"\n\n" + data[m.start():]
         self.publish(name, live, new, base, tmpl)
         self.log("%s: URGENT update -- %s; took the update, your copy is %s"
                  % (name, why, mine.name))
+
+    def repair_save_config(self):
+        """A live config with more than one SAVE_CONFIG block keeps the last one.
+        Urgent updates before this fix put the template's default block ahead of
+        the printer's calibration, so the last block is the printer's own."""
+        for path in sorted(self.config.rglob("*.cfg")):
+            if self.state in path.parents:
+                continue
+            try:
+                data = path.read_bytes()
+                blocks = list(SAVE_CONFIG.finditer(data))
+                if len(blocks) < 2:
+                    continue
+                write_atomic(path.with_name(path.name + ".before-save-fix"), data)
+                write_atomic(path, data[:blocks[0].start()] + data[blocks[-1].start():])
+                self.log("%s: had %d SAVE_CONFIG blocks; kept the last (the printer's calibration), "
+                         "the old file is %s.before-save-fix"
+                         % (path.relative_to(self.config), len(blocks), path.name))
+            except OSError as e:
+                self.log("%s: SAVE_CONFIG repair failed: %s" % (path.name, e))
 
     def ensure_model_file(self) -> bool:
         """printer.base.cfg only gets the Pro hardware through printer.model.cfg.
@@ -502,6 +526,10 @@ class SocUpdater(Updater):
         self.firmware_exe = FIRMWARE_EXE
         self.early_hook = EARLY_HOOK
         self.control = STOCK_CONTROL
+        # FlashForge's kernels (packages 2.0.x) can't flash the boards while
+        # Klipper runs, so updates are queued for the next power-on there.
+        # OpenCreator's kernel (the one with /proc/config.gz) flashes live.
+        self.live_flash = os.path.exists("/proc/config.gz")
         self.klipper = SOC_KLIPPER
 
     def ensure_clone(self) -> bool:
@@ -687,6 +715,7 @@ class SocUpdater(Updater):
                 self.log("syncing LoopScript files from opencreator-fs %s" % head)
                 self.sync_loopscript()
                 write_atomic(self.loopscript_applied, (head + "\n").encode())
+        self.repair_save_config()
         if self._read(self.applied) == head and self._read(self.merge_version) == MERGE_VERSION:
             return True
         if self._conflicted == (head, self.config_state()):
@@ -818,6 +847,25 @@ class SocUpdater(Updater):
                 if not todo:
                     return
         attempt = ",".join("%s=%s" % (n, wanted[n]) for n in todo)
+        # A power-on flash still queued (the installer's, or one of these) owns
+        # the boards: a live flash now would reflash boards it already did and
+        # end in a failure banner for the ones it's still retrying.
+        if (self.ocdir / "mcu-flash-pending" / "flash.sh").exists():
+            return
+        if not self.live_flash:
+            # Queued once per set of files: the boards report the new VERSION
+            # after the power-on flash, and a flash that failed there isn't
+            # queued again until the files change.
+            if self._read(failed) == attempt:
+                return
+            if self.stage_boot_flash(todo, wanted):
+                write_atomic(failed, (attempt + "\n").encode())
+                try:
+                    self.api("/printer/gcode/script", "POST", {"script": 'RESPOND MSG="OpenCreator: '
+                             'MCU firmware update queued; power the printer off and on to flash it"'})
+                except Exception:
+                    pass
+            return
         if self._read(failed) == attempt or self.printing():
             return
         flasher = self.ocdir / "mcu-flash" / "oc-mcu-flash"
@@ -856,17 +904,18 @@ class SocUpdater(Updater):
         except Exception:
             pass
 
-    def stage_boot_flash(self, names, wanted):
-        """Leave the boards that failed for startup.sh to flash at the next
-        power-on. An installer's pending flash is left as it is."""
+    def stage_boot_flash(self, names, wanted) -> bool:
+        """Leave the boards for startup.sh to flash at the next power-on;
+        True if they were staged (sync_mcu doesn't get here while a power-on
+        flash is still queued)."""
         pending = self.ocdir / "mcu-flash-pending"
-        if not names or (pending / "flash.sh").exists():
-            return
+        if not names:
+            return False
         controls = sorted(self.control.glob("[0-9]*")) if self.control.is_dir() else []
         tools = [controls[-1] / t for t in ("IAPCommand", "ISPCommand")] if controls else []
         if not tools or not all(t.is_file() for t in tools):
             self.log("MCU firmware: no IAPCommand/ISPCommand under %s; not staged for startup" % self.control)
-            return
+            return False
         shutil.rmtree(str(pending), ignore_errors=True)
         pending.mkdir(parents=True)
         for path in [self.repo / MCU_FIRMWARE_DIR / n for n in names] + tools:
@@ -876,6 +925,7 @@ class SocUpdater(Updater):
                      "".join("%s  %s\n" % (wanted[n], n) for n in sorted(names)).encode())
         write_atomic(pending / "flash.sh", BOOT_FLASH_SH.encode(), 0o755)
         self.log("MCU firmware: %s staged for flashing at the next power-on" % ", ".join(names))
+        return True
 
     def _save_flashed(self, record: Path, flashed: dict):
         self.state.mkdir(parents=True, exist_ok=True)
@@ -955,6 +1005,7 @@ class PiUpdater(Updater):
         except UpdateError:
             head = None
         try:
+            self.repair_save_config()
             _, conflicts = self.merge_configs(self.repo / self.template_rel, urgent=self.urgent())
             self.record_success(conflicts, head)
         finally:

@@ -24,6 +24,12 @@ if [ -f "$MACROS" ] && ! curl -fs "$API?namespace=fluidd&key=macros" >/dev/null 
     { printf '{"namespace":"fluidd","key":"macros","value":'; cat "$MACROS"; printf '}'; } | post
 fi
 
+# Macros an update adds to a category in macros.json join that category on
+# printers seeded before it; macros the user already placed stay put
+if [ -f "$MACROS" ] && [ -x "$MPY" ]; then
+    "$MPY" /usr/data/opencreator/fluidd/fluidd_macros.py "$API" "$MACROS"
+fi
+
 # The installer turns the VDS dryer on with printer.accessory.dryer.cfg; give its
 # macros their own "VDS Macros" category. Macros the user already placed stay put.
 if [ -f "$CONFIG/printer.accessory.dryer.cfg" ] && [ -f "$CONFIG/printer.dryer.cfg" ] && [ -x "$MPY" ]; then
