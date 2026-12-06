@@ -49,9 +49,13 @@ line (`; poop=0.05`, the `;` is optional) and it uses more than one tool.
      area` mm, in moves of at most 100 mm (`max_extrude_only_distance` is 500),
      at `flow` mm³/s, so the purge sets in the bucket as it comes out;
    - retracts `retract` mm, against oozing on the way back, puts the fan back
-     to the print's speed as the retract ends and leaves straight away.
+     to the print's speed as the retract ends and leaves straight away: 5 mm
+     along X out of the bucket corner (`C5_LEAVE_PURGE_BUCKET`), then out
+     through `prep_approach_x/y` (X250 Y250), the way it came in, at
+     `travel_speed`, as every other purge leaves.
 
-   AFC then moves back to the print.
+   AFC then moves back to the print in a straight line from there. Without the
+   waypoint that line started in the bucket corner, beside the docked tools.
 4. `C5_PRINT_STOP` (the end of the print, and a cancel) clears notower.
 
 Print start's own tool selections (priming, purge lines, the first tool) come
