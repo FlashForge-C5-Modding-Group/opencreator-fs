@@ -224,6 +224,30 @@ class UpdaterTest(unittest.TestCase):
         self.assertEqual(conflicts, [])
         self.assertEqual(self.live().read_bytes(), V2.replace(b"z: 1", b"z: 2"))
 
+    def test_unreachable_history_backs_off(self):
+        self.commit(p=V1)
+        self.commit(p=V2)
+        shallow = self.tmp / "shallow"
+        subprocess.run(["git", "clone", "-q", "--depth", "1", self.repo.as_uri(), str(shallow)], check=True)
+        git(shallow, "remote", "set-url", "origin", (self.tmp / "gone").as_uri())   # no network
+        self.live().write_bytes(V1)                    # needs the history, which can't be fetched
+        s = up.SocUpdater(config_dir=self.config, clone=shallow, ocdir=self.tmp / "oc",
+                          log_path=self.tmp / "log", model_detect=None)
+        now = [1000.0]
+        s._retry = up.Backoff(clock=lambda: now[0])
+        applying = lambda: (self.tmp / "log").read_text().count("applying")
+        self.assertFalse(s.apply(restart=False, loopscript=False))
+        self.assertIn("trying again in 2 min", (self.tmp / "log").read_text())
+        s.apply(restart=False, loopscript=False)       # a minute later: still waiting
+        self.assertEqual(applying(), 1)
+        now[0] += up.RETRY_FIRST
+        s.apply(restart=False, loopscript=False)
+        self.assertEqual(applying(), 2)
+        self.assertIn("trying again in 4 min", (self.tmp / "log").read_text())
+        self.live().write_bytes(V1 + b"# edited\n")   # changed configs: tried at once
+        s.apply(restart=False, loopscript=False)
+        self.assertEqual(applying(), 3)
+
     def test_permissions_kept(self):
         self.commit(p=V1)
         self.run_merge(); self.updater().record_success([])
@@ -632,11 +656,64 @@ class KalicoSyncTest(unittest.TestCase):
         self.s.sync_kalico()
         self.assertEqual(self.kalico_file(), "2")
 
+    def test_failed_fetch_backs_off(self):
+        self.advance(self.upstream)
+        good = self.upstream.as_uri()
+        git(self.kalico, "remote", "set-url", "origin", (self.tmp / "gone").as_uri())
+        now = [1000.0]
+        self.s._kalico_retry = up.Backoff(clock=lambda: now[0])
+        tries = lambda: (self.tmp / "log").read_text().count("Kalico: not updated")
+        self.s.sync_kalico()
+        self.s.sync_kalico()                    # right after: not tried again
+        self.assertEqual(tries(), 1)
+        now[0] += up.RETRY_FIRST
+        git(self.kalico, "remote", "set-url", "origin", good)
+        self.s.sync_kalico()
+        self.assertEqual(self.kalico_file(), "2")
+
     def test_local_changes_are_kept(self):
         self.advance(self.upstream)
         (self.kalico / "f").write_text("mine")
         self.s.sync_kalico()
         self.assertEqual(self.kalico_file(), "mine")
+
+
+class NetworkTest(unittest.TestCase):
+    """Network git commands time out; failed network steps back off."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def test_backoff_doubles_up_to_the_most_and_resets(self):
+        now = [0.0]
+        b = up.Backoff(clock=lambda: now[0])
+        self.assertTrue(b.ready("a"))
+        waits = [b.failed("a") for _ in range(12)]
+        self.assertEqual(waits[:3], [up.RETRY_FIRST, 2 * up.RETRY_FIRST, 4 * up.RETRY_FIRST])
+        self.assertEqual(waits[-1], up.RETRY_MOST)
+        self.assertFalse(b.ready("a"))
+        self.assertTrue(b.ready("b"))                  # something new: at once
+        now[0] += up.RETRY_MOST
+        self.assertTrue(b.ready("a"))
+        self.assertEqual(b.failed("b"), up.RETRY_FIRST)
+        b.succeeded()
+        self.assertTrue(b.ready("b"))
+
+    @unittest.skipUnless(shutil.which("sh"), "needs sh")
+    def test_git_that_hangs_is_stopped(self):
+        fake = self.tmp / "bin"
+        fake.mkdir()
+        (fake / "git").write_text("#!/bin/sh\nsleep 30 &\nwait\n")   # with a child, like git-remote-https
+        os.chmod(str(fake / "git"), 0o755)
+        old = os.environ["PATH"]
+        os.environ["PATH"] = "%s:%s" % (fake, old)
+        self.addCleanup(os.environ.__setitem__, "PATH", old)
+        u = up.Updater(self.tmp / "config", self.tmp, REL, log_path=self.tmp / "log")
+        start = up.time.monotonic()
+        with self.assertRaisesRegex(up.UpdateError, "no answer within 1 s"):
+            u.git("fetch", timeout=1)
+        self.assertLess(up.time.monotonic() - start, 10)
 
 
 class TunneledSyncTest(unittest.TestCase):
@@ -794,6 +871,14 @@ class UpdateModeTest(unittest.TestCase):
         self.s.request_file.write_text("1")
         self.s.tick()                                       # asked again: merged again, not skipped
         self.assertEqual(self.log().count("applying"), 3)
+
+    def test_request_retries_a_network_failure_at_once(self):
+        self.set_mode("mode: manual\n")
+        self.s._retry.failed((self.s.head(), self.s.config_state()))   # waiting after a failure
+        self.s.request_file.write_text("1")
+        self.s.tick()
+        self.assertEqual((self.config / "p.cfg").read_bytes(), V1)
+        self.assertTrue(any("OC_UPDATE: done" in c for c in self.console))
 
     def test_auto_applies_every_tick(self):
         self.set_mode("mode: auto\n")

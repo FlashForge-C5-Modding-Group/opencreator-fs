@@ -59,7 +59,8 @@ flash restarts Klipper, which would stop a command Klipper started.
 - Refused while printing, or while Moonraker can't confirm the printer is idle,
   so an update is never half applied.
 - A config conflict is merged again on each `OC_UPDATE` (on its own, a conflicted
-  commit is only retried once the configs change).
+  commit is only retried once the configs change), and a step that failed on the
+  network is tried again at once, without waiting out its backoff.
 - The result is reported in the console: done, or finished with problems (see
   the log).
 - `soc --once` (below) ignores the mode: running it by hand is asking for it.
@@ -103,6 +104,11 @@ through the template's git history for a version your live file is an unedited
 copy of, and merges from that. A shallow checkout is looked through first, then a
 temporary full clone. Without an exact match, it doesn't guess: the file is a
 conflict, and nothing is touched.
+
+When that clone fails (no network), the merge is tried again 2 minutes later, then
+after twice as long each time, up to 6 hours; a new commit or a change to the configs
+tries it at once. Every clone and fetch is stopped after 5 minutes, so a network that
+drops packets can't hold the updater up.
 
 A run counts as applied (`.opencreator-updater/applied-commit`) only when every
 config merged. A conflict leaves it unapplied. It's tried again when a config
@@ -157,7 +163,8 @@ newer Kalico doesn't arrive without it.
 - Not while printing; it's tried again at the next check.
 - A checkout with local changes (`git status`, untracked files don't count) or not on a branch is
   left as it is, and noted in the log.
-- A failed fetch (no network) is tried again at the next check.
+- A failed fetch (no network) is tried again 2 minutes later, then after twice as long each time, up to
+  6 hours. The next OpenCreator update tries it at once.
 - Klipper isn't restarted for it: an MCU flash restarts it, or restart it yourself.
 - `soc --once --no-kalico` skips it.
 
