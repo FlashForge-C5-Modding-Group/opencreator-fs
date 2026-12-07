@@ -27,7 +27,8 @@ class FirstSetupTest(unittest.TestCase):
         self.assertIn("previous settings have been imported", text)
 
     def test_pages_and_their_switches(self):
-        pages = {1: ("FLOW", "flow_calibration"), 2: ("PURGE", "purge"), 3: ("CLOG", "clog_detection"), 4: ("SOAK", "bed_soak")}
+        # Flow calibration is disabled; the wizard jumps from step 1 to step 2
+        pages = {2: ("PURGE", "purge"), 3: ("CLOG", "clog_detection"), 4: ("SOAK", "bed_soak")}
         for step, (param, pin) in pages.items():
             with self.subTest(step=step):
                 b = dict(buttons(render(STEP=str(step))))
@@ -35,8 +36,9 @@ class FirstSetupTest(unittest.TestCase):
                 self.assertEqual(b["No"], "_OC_FIRST_SETUP STEP=%d %s=0" % (step + 1, param))
                 self.assertIn("SET_PIN PIN=%s VALUE=1" % pin, render(STEP=str(step + 1), **{param: "1"}))
 
-    def test_pressure_advance_page(self):
-        self.assertIn("action:prompt_begin Pressure Advance Calibration", " ".join(render(STEP="1")))
+    def test_pressure_advance_page_skipped(self):
+        # Step 1 now jumps straight to the purging page
+        self.assertIn("_OC_FIRST_SETUP STEP=2", " ".join(render(STEP="1")))
 
     def test_offsets_page_leads_to_vfa(self):
         self.assertEqual(dict(buttons(render(STEP="5")))["Next"], "_OC_FIRST_SETUP STEP=6")
