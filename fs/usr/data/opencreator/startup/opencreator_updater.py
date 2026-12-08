@@ -19,6 +19,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 import urllib.request
 from pathlib import Path
@@ -119,6 +120,23 @@ def normalize(data: bytes) -> bytes:
     data = data.replace(b"\r", b"")
     m = SAVE_CONFIG.search(data)
     return data[:m.start()] if m else data
+
+
+def jinja_error(data: bytes) -> str | None:
+    """The first jinja syntax error in any gcode_macro's gcode block, or None.
+    The same parser klipper uses (variable delimiter '{'), so what passes here
+    loads there."""
+    import jinja2
+    env = jinja2.Environment("{%", "%}", "{", "}")
+    text = data.decode("utf-8", "replace")
+    for m in re.finditer(r"(?ms)^\[gcode_macro ([^\]]+)\]\n(?:(?!^\[).)*?^gcode:\n((?:(?!^\[).)*)",
+                         text):
+        block = textwrap.dedent(m.group(2))
+        try:
+            env.parse(block)
+        except jinja2.TemplateSyntaxError as e:
+            return "%s line %d: %s" % (m.group(1), e.lineno, e.message)
+    return None
 
 
 def write_atomic(path: Path, data: bytes, mode: int | None = None):
@@ -341,6 +359,18 @@ class Updater:
                 rc, merged = self.merge3(live_data.replace(b"\r", b""), normalize(merge_base), tmpl_n)
                 conflict_file = live.with_name(live.name + ".conflict")
                 if rc == 0:
+                    broken = jinja_error(merged)
+                    if broken:
+                        # A clean textual merge can still interleave jinja tags
+                        # wrongly (both sides changed adjacent lines). Klipper
+                        # halts on that, so keep the live file and flag it.
+                        write_atomic(conflict_file, merged)
+                        conflicts.append(name)
+                        self.log("%s: CONFLICT -- the merge is textually clean but "
+                                 "breaks a template (%s); live and base left as they "
+                                 "were; the merged file is %s"
+                                 % (name, broken, conflict_file.name))
+                        continue
                     self.publish(name, live, merged, base, tmpl)
                     conflict_file.unlink(missing_ok=True)
                     self.log("%s: merged" % name)
