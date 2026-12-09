@@ -15,6 +15,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -27,6 +28,14 @@ from pathlib import Path
 # Bumped when a one-time migration must run again on every config (v2:
 # re-recover bases from git history, after some installs got wrong ones).
 MERGE_VERSION = "2"
+# A git clone or fetch is stopped after this long. Where the network drops
+# packets (a printer kept off the internet) git otherwise waits out the kernel's
+# connect timeout, over two minutes, every time.
+NET_TIMEOUT = 300
+# A step that failed on the network waits this long before it is tried again,
+# doubling each time up to RETRY_MOST; a new commit or changed configs retry at once.
+RETRY_FIRST = 120
+RETRY_MOST = 6 * 3600
 SAVE_CONFIG = re.compile(rb"^#\*# <-* SAVE_CONFIG -*>", re.M)
 # "--urgent" at the end of a line of an opencreator-fs commit message (also
 # "--urgent -nover"): configs that conflict take the update anyway (the user's
@@ -188,6 +197,33 @@ def md5(path: Path) -> str:
     return hashlib.md5(path.read_bytes()).hexdigest()
 
 
+class Backoff:
+    """When to try a failed network step again: RETRY_FIRST after the first
+    failure, twice as long after each next one, up to RETRY_MOST. A different
+    key (a new commit, changed configs) is tried at once."""
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.key = None
+        self.at = 0.0
+        self.delay = 0
+
+    def ready(self, key) -> bool:
+        return key != self.key or self.clock() >= self.at
+
+    def failed(self, key) -> int:
+        self.delay = min(self.delay * 2, RETRY_MOST) if key == self.key else RETRY_FIRST
+        self.key, self.at = key, self.clock() + self.delay
+        return self.delay
+
+    def succeeded(self):
+        self.key = None
+
+
+def minutes(seconds) -> str:
+    return "%d min" % (seconds // 60) if seconds < 3600 else "%g h" % (seconds / 3600)
+
+
 class Updater:
     # Every .cfg in the template folder and its subfolders (AFC/, KAMP_LiTE/, ...)
     def __init__(self, config_dir, repo, template_rel, patterns=("**/*.cfg",), log_path=None,
@@ -209,6 +245,7 @@ class Updater:
         self._restarted_for = None  # a conflicted commit is re-merged every minute
         self._conflicted = None     # (head, config state) of the last conflicted merge
         self._transient = False
+        self._retry = Backoff()     # a merge that failed on the network
 
     # ---- plumbing -------------------------------------------------------------
     def log(self, msg):
@@ -219,14 +256,26 @@ class Updater:
         else:
             print(line, file=self.out, flush=True)
 
-    def git(self, *args, cwd=None, check=True) -> bytes:
+    def git(self, *args, cwd=None, check=True, timeout=None) -> bytes:
+        """timeout: for commands that use the network. git and the helpers it
+        starts (git-remote-https) are stopped together when it runs out."""
         env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
         env["PATH"] = env.get("PATH", "") + ":/opt/bin"
-        r = subprocess.run(["git"] + list(args), cwd=str(cwd or self.repo), env=env,
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        if check and r.returncode != 0:
-            raise UpdateError("git %s: %s" % (args[0], r.stderr.decode("utf-8", "replace").strip()))
-        return r.stdout
+        p = subprocess.Popen(["git"] + list(args), cwd=str(cwd or self.repo), env=env,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             start_new_session=timeout is not None)
+        try:
+            out, err = p.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                p.kill()
+            p.communicate()
+            raise UpdateError("git %s: no answer within %d s" % (args[0], timeout))
+        if check and p.returncode != 0:
+            raise UpdateError("git %s: %s" % (args[0], err.decode("utf-8", "replace").strip()))
+        return out
 
     def head(self) -> str:
         return self.git("rev-parse", "HEAD").decode().strip()
@@ -298,7 +347,8 @@ class Updater:
             # A shallow checkout's miss isn't conclusive: look in the full history.
             origin = self.git("remote", "get-url", "origin").decode().strip()
             full = Path(self._workdir()) / "history"
-            self.git("clone", "-q", "--no-checkout", origin, str(full), cwd=self._workdir())
+            self.git("clone", "-q", "--no-checkout", origin, str(full), cwd=self._workdir(),
+                     timeout=NET_TIMEOUT)
             self._history = (full, True)
             found = self._search(full, rel, live_n)
             return (0, found) if found is not None else (1, None)
@@ -569,6 +619,7 @@ class SocUpdater(Updater):
         kw.setdefault("model_detect", detect_machine)
         super().__init__(config_dir, clone, "fs/usr/data/config", log_path=log_path, **kw)
         self.ocdir = Path(ocdir)
+        self._kalico_retry = Backoff()
         self.loopscript_applied = self.ocdir / ".loopscript-commit"
         self.nginx = NGINX_CONF_D
         self.grumpyscreen = GRUMPYSCREEN_DIR
@@ -595,7 +646,8 @@ class SocUpdater(Updater):
         # Moonraker's update manager pulls, too).
         try:
             self.repo.parent.mkdir(parents=True, exist_ok=True)
-            self.git("clone", "-q", "--depth", "1", FS_GIT_URL, str(self.repo), cwd=self.repo.parent)
+            self.git("clone", "-q", "--depth", "1", FS_GIT_URL, str(self.repo), cwd=self.repo.parent,
+                     timeout=NET_TIMEOUT)
             self.log("cloned opencreator-fs into %s" % self.repo)
             return True
         except UpdateError as e:
@@ -777,6 +829,8 @@ class SocUpdater(Updater):
             return True
         if self._conflicted == (head, self.config_state()):
             return False
+        if not self._retry.ready((head, self.config_state())):
+            return False
         self.log("applying opencreator-fs %s" % head)
         self._transient = False
         try:
@@ -788,6 +842,11 @@ class SocUpdater(Updater):
         finally:
             self.cleanup()
         self._conflicted = (head, self.config_state()) if conflicts and not self._transient else None
+        if conflicts and self._transient:
+            wait = self._retry.failed((head, self.config_state()))
+            self.log("a step that needs the network failed; trying again in %s" % minutes(wait))
+        else:
+            self._retry.succeeded()
         if restart and (changed or self._restarted_for != head):
             self._restarted_for = head
             self.restart_klipper(conflicts)
@@ -822,6 +881,8 @@ class SocUpdater(Updater):
         record = self.state / "kalico-synced"
         if self._read(record) == head or not (self.klipper / ".git").exists():
             return
+        if not self._kalico_retry.ready(head):
+            return
         if self.printing():
             return
         try:
@@ -836,13 +897,16 @@ class SocUpdater(Updater):
             return
         try:
             before = self.git("rev-parse", "HEAD", cwd=self.klipper).decode().strip()
-            self.git("fetch", "--quiet", "--depth", "1", "origin", branch, cwd=self.klipper)
+            self.git("fetch", "--quiet", "--depth", "1", "origin", branch, cwd=self.klipper,
+                     timeout=NET_TIMEOUT)
             after = self.git("rev-parse", "FETCH_HEAD", cwd=self.klipper).decode().strip()
             if after != before:
                 self.git("reset", "--quiet", "--hard", "FETCH_HEAD", cwd=self.klipper)
         except UpdateError as e:
-            self.log("Kalico: not updated (%s); trying again later" % e)
+            wait = self._kalico_retry.failed(head)
+            self.log("Kalico: not updated (%s); trying again in %s" % (e, minutes(wait)))
             return
+        self._kalico_retry.succeeded()
         write_atomic(record, (head + "\n").encode())
         self.log("Kalico (%s): %s" % (branch, "updated %s -> %s" % (before[:9], after[:9])
                                       if after != before else "already up to date"))
@@ -1092,6 +1156,8 @@ class SocUpdater(Updater):
         self.respond("OC_UPDATE: installing OpenCreator %s" % head[:7] if head else
                      "OC_UPDATE: checking configs, Kalico and MCU firmware")
         self._conflicted = None                 # asked for: retry a conflicted merge too
+        self._retry.succeeded()                 # and one that failed on the network
+        self._kalico_retry.succeeded()
         ok = self.update_pass()
         self._announced = self.pending()
         if ok:
@@ -1167,7 +1233,7 @@ class PiUpdater(Updater):
             return False
         try:
             before = self.git("rev-parse", "HEAD", cwd=self.klipper).strip()
-            self.git("fetch", "--quiet", cwd=self.klipper)
+            self.git("fetch", "--quiet", cwd=self.klipper, timeout=NET_TIMEOUT)
             self.git("merge", "--ff-only", "--quiet", "@{u}", cwd=self.klipper)
             after = self.git("rev-parse", "HEAD", cwd=self.klipper).strip()
         except UpdateError as e:
