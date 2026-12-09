@@ -675,3 +675,147 @@ class TunneledSyncTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(shutil.which("git"), "needs git")
+class UpdateModeTest(unittest.TestCase):
+    """updates.conf (off, manual, auto) and OC_UPDATE's request file, through tick()."""
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(str(self.tmp))
+        self.repo, self.config = self.tmp / "repo", self.tmp / "config"
+        self.config.mkdir()
+        (self.repo / REL).mkdir(parents=True)
+        git(self.repo, "init", "-q", "-b", "main")
+        self.commit(V1)
+        self.s = up.SocUpdater(config_dir=self.config, clone=self.repo, ocdir=self.tmp / "oc",
+                               log_path=self.tmp / "log", model_detect=None)
+        self.s.request_file = self.tmp / "request"
+        self.state = "standby"
+        self.console, self.passes = [], []
+        self.s.printing = lambda: self.state not in ("standby", "complete", "cancelled", "error")
+        self.s.api = lambda path, method="GET", body=None, timeout=10: \
+            self.console.append(body["script"]) if body else None
+        real = self.s.update_pass
+        self.s.update_pass = lambda: (self.passes.append(1), real())[1]
+        self.s.sync_kalico = lambda: None
+        self.s.sync_mcu = lambda: None
+        self.s.restart_klipper = lambda conflicts: None
+
+    def commit(self, data):
+        (self.repo / REL / "p.cfg").write_bytes(data)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "c")
+
+    def set_mode(self, text):
+        (self.config / "updates.conf").write_text(text)
+
+    def log(self):
+        return (self.tmp / "log").read_text()
+
+    def test_missing_file_is_written_and_means_auto(self):
+        self.assertEqual(self.s.mode(), "auto")
+        self.assertIn("mode: auto", (self.config / "updates.conf").read_text())
+        self.assertNotIn("no mode set", self.log())
+
+    def test_no_mode_is_auto(self):
+        for text in ("mode:\n", "# nothing\n", ""):
+            self.set_mode(text)
+            self.assertEqual(self.s.mode(), "auto", text)
+
+    def test_unknown_value_is_manual(self):
+        for text, want in (("mode: yes\n", "manual"), ("mode: manaul\n", "manual"),
+                           ("mode = AUTO\n", "auto"), ("  mode: Off\n", "off")):
+            self.set_mode(text)
+            self.assertEqual(self.s.mode(), want, text)
+        self.assertIn("'yes' isn't off, manual or auto", self.log())
+
+    def test_off_does_nothing(self):
+        self.set_mode("mode: off\n")
+        self.s.git = lambda *a, **k: self.fail("git called in off mode: %s" % (a,))
+        self.s.tick()
+        self.s.tick()
+        self.assertEqual(self.passes, [])
+        self.assertFalse((self.config / "p.cfg").exists())
+        self.assertEqual(self.console, [])
+
+    def test_manual_announces_once_and_applies_nothing(self):
+        self.set_mode("mode: manual\n")
+        self.s.tick()
+        self.s.tick()
+        self.assertEqual(self.passes, [])
+        self.assertFalse((self.config / "p.cfg").exists())
+        self.assertEqual(len(self.console), 1)
+        self.assertIn("Run OC_UPDATE", self.console[0])
+        self.commit(V2)                                     # a newer download: told again
+        self.s.tick()
+        self.assertEqual(len(self.console), 2)
+
+    def test_request_applies_once(self):
+        self.set_mode("mode: manual\n")
+        self.s.request_file.write_text("1")
+        self.s.tick()
+        self.assertEqual(self.passes, [1])
+        self.assertEqual((self.config / "p.cfg").read_bytes(), V1)
+        self.assertFalse(self.s.request_file.exists())
+        self.assertTrue(any("OC_UPDATE: done" in c for c in self.console))
+        self.s.tick()                                       # applied, no new request: nothing
+        self.assertEqual(self.passes, [1])
+        self.assertFalse(any("Run OC_UPDATE" in c for c in self.console))
+
+    def test_request_while_printing_is_refused(self):
+        self.set_mode("mode: manual\n")
+        self.state = "printing"
+        self.s.request_file.write_text("1")
+        self.s.tick()
+        self.assertEqual(self.passes, [])
+        self.assertFalse(self.s.request_file.exists())      # not left to fire mid-print later
+        self.assertTrue(any("not while printing" in c and "TYPE=error" in c for c in self.console))
+
+    def test_request_refused_when_off(self):
+        self.set_mode("mode: off\n")
+        self.s.request_file.write_text("1")
+        self.s.tick()
+        self.assertEqual(self.passes, [])
+        self.assertTrue(any("updates are off" in c for c in self.console))
+
+    def test_request_retries_a_conflicted_merge(self):
+        self.set_mode("mode: manual\n")
+        self.s.request_file.write_text("1")
+        self.s.tick()
+        (self.config / "p.cfg").write_bytes(V1.replace(b"y: 1", b"y: 9"))
+        self.commit(V2)
+        self.s.request_file.write_text("1")
+        self.s.tick()
+        self.assertTrue(any("finished with problems" in c for c in self.console))
+        self.s.request_file.write_text("1")
+        self.s.tick()                                       # asked again: merged again, not skipped
+        self.assertEqual(self.log().count("applying"), 3)
+
+    def test_auto_applies_every_tick(self):
+        self.set_mode("mode: auto\n")
+        self.s.tick()
+        self.assertEqual((self.config / "p.cfg").read_bytes(), V1)
+        self.s.tick()
+        self.assertEqual(self.passes, [1, 1])
+
+    def test_wait_returns_early_for_a_request(self):
+        self.s.request_file.write_text("1")
+        start = up.time.monotonic()
+        self.s.wait(30)
+        self.assertLess(up.time.monotonic() - start, 1)
+
+    def test_update_command_executable(self):
+        s = up.SocUpdater(config_dir=self.tmp / "c2", clone=self.tmp / "clone", ocdir=self.tmp / "oc",
+                          log_path=self.tmp / "log")
+        s.nginx, s.firmware_exe = self.tmp / "nginx", self.tmp / "firmwareExe"
+        s.api = lambda *a, **k: None
+        src = self.tmp / "clone" / "fs" / "usr" / "data" / "opencreator" / "startup" / "commands"
+        src.mkdir(parents=True)
+        (src / "oc-update").write_text("#!/bin/sh\n")
+        os.chmod(str(src / "oc-update"), 0o644)
+        s.sync_loopscript()
+        self.assertTrue(os.access(str(self.tmp / "oc" / "startup" / "commands" / "oc-update"), os.X_OK))
