@@ -44,6 +44,8 @@ SAVE_CONFIG = re.compile(rb"^#\*# <-* SAVE_CONFIG -*>", re.M)
 # of a line, so a message that merely mentions the flag doesn't trigger it.
 URGENT = re.compile(rb"(^|\s)--urgent([ \t]+-nover)?[ \t]*$", re.M)
 MOONRAKER = "http://127.0.0.1:7125"
+# oc_plugin.py (the plugin manager) adds this to printer.cfg; no template has it.
+PLUGIN_INCLUDE = b"[include plugins/*.cfg]"
 
 # printer SoC
 OCDIR = Path("/usr/data/opencreator")
@@ -149,6 +151,16 @@ def normalize(data: bytes) -> bytes:
     data = data.replace(b"\r", b"")
     m = SAVE_CONFIG.search(data)
     return data[:m.start()] if m else data
+
+
+def history_key(data: bytes) -> bytes:
+    """What a live config and an old template are matched on, to find the
+    template the config is an unedited copy of: normalized, without the plugin
+    manager's include line, and without the blank lines at the end (adding that
+    line rewrites them). The include line is then kept by the merge like any
+    other edit of yours."""
+    lines = data.splitlines(True)
+    return b"".join(l for l in lines if l.strip() != PLUGIN_INCLUDE).rstrip()
 
 
 def jinja_error(data: bytes) -> str | None:
@@ -326,7 +338,7 @@ class Updater:
         commits = self.git("log", "--diff-filter=AM", "--format=%H", "HEAD", "--", rel, cwd=repo).split()
         for commit in commits:
             raw = self.git("show", "%s:%s" % (commit.decode(), rel), cwd=repo)
-            if normalize(raw) == want:
+            if history_key(normalize(raw)) == want:
                 return raw
         return None
 
@@ -334,6 +346,7 @@ class Updater:
         """The template version the live file is an unedited copy of, from git
         history: (0, raw) found, (1, None) no exact match, (2, None) no history."""
         rel = "%s/%s" % (self.template_rel, name)
+        live_n = history_key(live_n)
         try:
             if self._history is None:
                 shallow = self.git("rev-parse", "--is-shallow-repository").strip() == b"true"

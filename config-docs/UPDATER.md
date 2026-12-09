@@ -102,8 +102,10 @@ Updaters from before that only switch to the new one at the next reboot.
 **No base yet** (an old install, or a file the updater hasn't seen): it looks
 through the template's git history for a version your live file is an unedited
 copy of, and merges from that. A shallow checkout is looked through first, then a
-temporary full clone. Without an exact match, it doesn't guess: the file is a
-conflict, and nothing is touched.
+temporary full clone. The plugin manager's `[include plugins/*.cfg]` line and blank
+lines at the end of the file don't count against a match (adding that line rewrites
+them); the merge keeps the line like any edit of yours. Without an exact match, it
+doesn't guess: the file is a conflict, and nothing is touched.
 
 When that clone fails (no network), the merge is tried again 2 minutes later, then
 after twice as long each time, up to 6 hours; a new commit or a change to the configs
