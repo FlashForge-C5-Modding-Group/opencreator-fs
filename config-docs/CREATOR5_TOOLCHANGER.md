@@ -935,3 +935,12 @@ macros' park position (`_CLIENT_VARIABLE`) to the front of the bed, X125 Y10
 with a 5 mm lift, so their pause and `RESUME` only move over the bed. A
 `_CLIENT_VARIABLE` written in `printer.cfg` itself still overrides it; keep
 any custom park position on the bed (X below about 250), not near the docks.
+
+## Vendored AFC
+
+Kalico's `something` branch vendors upstream AFC (AFC-Klipper-Add-On) in
+`klippy/extras`; it is not installed separately. The vendored core is upstream
+main `9d18ca2`, AFC 1.3.0. On a Creator 5, loads use `sensor_to_gears`, so
+`load_gear_push` defaults to 0: the push past the toolhead sensor already hands
+the tip to the extruder gears, and upstream's extra 20 mm would overfeed.
+Set `load_gear_push` explicitly only to add feed on top of that push.
