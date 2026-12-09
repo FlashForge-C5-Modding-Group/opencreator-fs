@@ -10,9 +10,9 @@
     },
     {
       "id": "sep-ai",
-      "name": "Printer Buddy Lite",
+      "name": "sep-ai",
       "official": true,
-      "author": "Printer Buddy",
+      "author": "Cartrigger",
       "description": "Print failure detection on the printer's own X2600 RISC-V core, with a web page on port 7180.",
       "url": "https://github.com/FlashForge-C5-Modding-Group/printer-buddy-lite.git",
       "requires": {"modes": ["soc", "sbc"]},
@@ -165,6 +165,24 @@
       "description": "Gives the Creator 5 and the external Raspberry/Radxa used for tunneled mode stable mDNS names (opencreatorsoc.local and opencreatorsbc.local), so they find each other without hard-coded IPs. Installs and supervises Avahi on the Creator, can set up mDNS on the Raspberry over SSH in a single step, and automatically keeps remote_host (api-server) and creator_ip (klipper mode monitor) up to date when an IP changes.",
       "url": "https://github.com/pappicio/opencreator-mdns.git",
       "note": "Requires Entware on the Creator 5. The installer always asks whether a Raspberry/Radxa is available and installs on it over SSH (one connection, password never stored). Peer IPs are checked every 60 seconds; config files are rewritten only when the IP actually changes and other keys are preserved. Uninstalling leaves Avahi/D-Bus and the SBC setup in place."
+    },
+    {
+      "id": "oc-wled",
+      "name": "OpenCreator WLED",
+      "official": false,
+      "author": "pappicio",
+      "description": "Drives a WiFi WLED strip (any LED count, auto-detected) from the printer state on the Creator 5. White-to-red gradient while the hotend heats toward target, a bright glow that follows the carriage while printing (or a progress bar / tool colors), plus pause, complete, cancelled, cooldown, error and idle effects. Includes a settings web page with live strip preview and test buttons. Works in both SoC and tunneled mode.",
+      "url": "https://github.com/pappicio/oc-wled.git",
+      "note": "Runs on the Creator and reads Moonraker (the SBC's Moonraker in tunneled mode). Colors are streamed to WLED via UDP realtime, so 'Receive UDP realtime' must be enabled in WLED (Config > Sync). Settings page: http://opencreatorsoc.local:8790/ (also added to the Mainsail menu as 'OC WLED'), no password, LAN only. Uninstalling removes the menu entry and keeps your settings."
+    },
+    {
+      "id": "oc-filaman",
+      "name": "OpenCreator Filaman Connector",
+      "official": false,
+      "author": "MarkSau",
+      "description": "Installimg Filaman Moonraker component to connect Filaman to the Opencreator printer",
+      "url": "https://github.com/MarkSau/OC_Filaman_Plugin.git",
+      "note": "Requires Moonraker Plugin within Filaman. To Connect create the file oc_filaman.conf and add  [include oc_filaman.conf] to moonraker.conf. Please README on git"
     }
   ]
 }
