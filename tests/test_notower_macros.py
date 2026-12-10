@@ -88,8 +88,9 @@ class NotowerSwapTests(unittest.TestCase):
 
 
 class NotowerPurgeTests(unittest.TestCase):
-    def purge(self, target, **state):
+    def purge(self, target, commands=(), **state):
         printer = {
+            "gcode": {"commands": {name: {} for name in commands}},
             "gcode_macro _OC_NOTOWER": notower_state(**state),
             "configfile": {"settings": {"extruder1": {"filament_diameter": 1.75}}},
             "extruder1": {"target": target},
@@ -147,6 +148,26 @@ class NotowerPurgeTests(unittest.TestCase):
         out = self.purge(230.0, grams=1.0, temps=[0.0, 230.0, 0.0, 0.0],
                          retracts=[3.0, 0.0, 3.0, 3.0])
         self.assertIn("G1 E-1.0 F1200", out)
+
+    def test_wipes_after_the_retract_when_kalico_has_the_wipe(self):
+        out = self.purge(230.0, commands=("C5_PURGE_WIPE_NOW",), grams=1.0,
+                         temps=[0.0, 230.0, 0.0, 0.0])
+        retract = out.index("G1 E-1.0 F1200")
+        self.assertEqual(out[retract:retract + 4], [
+            "G1 E-1.0 F1200", "C5_PURGE_WIPE_NOW",
+            "SET_FAN_SPEED FAN=fanM106 SPEED=0.4", "C5_LEAVE_PURGE_BUCKET"])
+
+    def test_purge_fan_off_lets_the_purge_curl_then_the_wipe_cools_it(self):
+        out = self.purge(230.0, commands=("C5_PURGE_WIPE_NOW",), grams=1.0,
+                         temps=[0.0, 230.0, 0.0, 0.0], purge_fan=0.0)
+        first_move = next(i for i, line in enumerate(out) if line.startswith("G1 E"))
+        self.assertEqual(out[first_move - 1], "SET_FAN_SPEED FAN=fanM106 SPEED=0")
+        self.assertNotIn("SET_FAN_SPEED FAN=fanM106 SPEED=1", out)
+        self.assertLess(out.index("G1 E-1.0 F1200"), out.index("C5_PURGE_WIPE_NOW"))
+
+    def test_no_wipe_command_on_an_older_kalico(self):
+        out = self.purge(230.0, grams=1.0, temps=[0.0, 230.0, 0.0, 0.0])
+        self.assertNotIn("C5_PURGE_WIPE_NOW", out)
 
     def test_current_target_without_a_print_temperature(self):
         out = self.purge(245.0, grams=1.0, temps=[0.0, 0.0, 0.0, 0.0])
