@@ -36,6 +36,7 @@ class NotowerArmingTests(unittest.TestCase):
             NOTOWER + "VARIABLE=grams VALUE=1.5",
             NOTOWER + "VARIABLE=temps VALUE=[220.0,220.0,240.0,220.0]",
             NOTOWER + "VARIABLE=densities VALUE=[0.0,0.0,1.27,0.0]",
+            NOTOWER + "VARIABLE=retracts VALUE=[0.0,0.0,0.0,0.0]",
             NOTOWER + "VARIABLE=armed VALUE=1",
         ])
         armed = out.index(NOTOWER + "VARIABLE=armed VALUE=1")
@@ -48,6 +49,12 @@ class NotowerArmingTests(unittest.TestCase):
                      "HOTEND": "220", "HOTEND2": "240", "POOP": "1.5",
                      "PRINT_TEMP0": "210", "PRINT_TEMP2": "235"})
         self.assertIn(NOTOWER + "VARIABLE=temps VALUE=[210.0,220.0,235.0,220.0]", out)
+
+    def test_slicer_toolchange_retracts_are_stored_per_tool(self):
+        out = start({"TOOL": "0", "TOOLS": "0", "USED_TOOLS": "0,2",
+                     "HOTEND": "220", "POOP": "0.05",
+                     "RETRACT0": "3", "RETRACT2": "2.5"})
+        self.assertIn(NOTOWER + "VARIABLE=retracts VALUE=[3.0,0.0,2.5,0.0]", out)
 
     def test_single_tool_or_no_poop_never_arms(self):
         for params in ({"TOOL": "1", "TOOLS": "1", "HOTEND": "220", "POOP": "2"},
@@ -129,6 +136,17 @@ class NotowerPurgeTests(unittest.TestCase):
         self.assertIn("SET_HEATER_TEMPERATURE HEATER=extruder1 TARGET=230.0", out)
         self.assertAlmostEqual(sum(self.extruded(out)),
                                1000.0 / 1.27 / 2.40528, delta=0.1)
+
+    def test_retracts_the_slicers_toolchange_length_for_that_tool(self):
+        out = self.purge(230.0, grams=1.0, temps=[0.0, 230.0, 0.0, 0.0],
+                         retracts=[0.0, 3.0, 0.0, 0.0])
+        self.assertIn("G1 E-3.0 F1200", out)
+        self.assertNotIn("G1 E-1.0 F1200", out)
+
+    def test_tool_without_a_slicer_retract_keeps_variable_retract(self):
+        out = self.purge(230.0, grams=1.0, temps=[0.0, 230.0, 0.0, 0.0],
+                         retracts=[3.0, 0.0, 3.0, 3.0])
+        self.assertIn("G1 E-1.0 F1200", out)
 
     def test_current_target_without_a_print_temperature(self):
         out = self.purge(245.0, grams=1.0, temps=[0.0, 0.0, 0.0, 0.0])

@@ -15,12 +15,15 @@ line (`; poop=0.05`, the `;` is optional) and it uses more than one tool.
 - `poop=` without a number is 0.05 g; `poop=0` turns it off.
 - Kalico's print dispatcher (`creator5_start_command` in `virtual_sdcard.py`)
   turns the line into `POOP=<grams>` on the `C5_PRINT_START` it builds. It also
-  adds `DENSITY<n>` for each used tool, from Orca's `filament_density`.
+  adds `DENSITY<n>` for each used tool, from Orca's `filament_density`, and
+  `RETRACT<n>`, from Orca's tool-change retraction
+  (`filament_retract_length_toolchange`, else `retract_length_toolchange`).
 - A file with its own `C5_PRINT_START` line ignores the `poop=` line. Put
-  `POOP=<grams>` (and `DENSITY0`..`DENSITY3` if you like) on that line instead.
+  `POOP=<grams>` (and `DENSITY0`..`DENSITY3`, `RETRACT0`..`RETRACT3` if you
+  like) on that line instead.
 - OpenCreator Send's **Notower** box does both: it writes `; poop=<grams>` at
-  the top of the file and adds `DENSITY<n>`/`POOP` to its own `C5_PRINT_START`
-  line, or to one already in the file.
+  the top of the file and adds `DENSITY<n>`/`RETRACT<n>`/`POOP` to its own
+  `C5_PRINT_START` line, or to one already in the file.
 
 ## What happens
 
@@ -30,8 +33,9 @@ line (`; poop=0.05`, the `;` is optional) and it uses more than one tool.
    start keeps each head's print temperature for it: `PRINT_TEMP0..3`, which
    OpenCreator Send takes from the slicer's `nozzle_temperature` (after the
    first layer), else the first-layer `HOTEND`/`HOTEND0..3` for files sent
-   without it. It also keeps each head's density. Like the other per-tool
-   values, `PRINT_TEMP<n>` and `DENSITY<n>` follow AFC's colour-to-head map.
+   without it. It also keeps each head's density and tool-change retraction.
+   Like the other per-tool values, `PRINT_TEMP<n>`, `DENSITY<n>` and
+   `RETRACT<n>` follow AFC's colour-to-head map.
 2. AFC's `custom_tool_swap` is `_OC_TOOL_SWAP T=<n>` in
    `printer.afc-standalone.cfg`. It runs `C5_TOOL_SELECT`, then
    `_OC_NOTOWER_PURGE` when notower is armed and the print is running (not
@@ -48,7 +52,11 @@ line (`; poop=0.05`, the `;` is optional) and it uses more than one tool.
    - runs the part cooling fan at full and purges `grams / density / filament
      area` mm, in moves of at most 100 mm (`max_extrude_only_distance` is 500),
      at `flow` mm³/s, so the purge sets in the bucket as it comes out;
-   - retracts `retract` mm, against oozing on the way back, puts the fan back
+   - retracts the tool's `RETRACT<n>` (else `retract`) mm, against oozing on
+     the way back. The slicer pushes its tool-change retraction back out on the
+     tool's first move after the change (`G1 E3` for 3 mm); retracting the same
+     length here means that push only refills the nozzle instead of leaving a
+     blob on the part. It puts the fan back
      to the print's speed as the retract ends and leaves straight away: 5 mm
      along X out of the bucket corner (`C5_LEAVE_PURGE_BUCKET`), then out
      through `prep_approach_x/y` (X250 Y250), the way it came in, at
@@ -71,7 +79,7 @@ In `[gcode_macro _OC_NOTOWER]` in `printer.creator5.cfg`:
 | `variable_travel_speed` | 300 | trip to the bucket, mm/s (`C5_MOVE_TO_PURGE_BUCKET SPEED`) |
 | `variable_travel_accel` | 20000 | trip to the bucket, mm/s² (`ACCEL`) |
 | `variable_flow` | 10.0 | purge flow, mm³/s |
-| `variable_retract` | 1.0 | retract after the purge, mm |
+| `variable_retract` | 1.0 | retract after the purge, mm, for tools the file gives no `RETRACT<n>` for |
 | `variable_default_density` | 1.24 | g/cm³ when the slicer gives no density (PLA) |
 
 `_OC_NOTOWER` on its own prints whether notower is armed and how much it purges.
