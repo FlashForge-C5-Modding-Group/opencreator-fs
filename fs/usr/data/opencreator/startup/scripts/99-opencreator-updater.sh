@@ -21,6 +21,10 @@ export PATH=$PATH:/opt/bin
 # FlashForge's startup passes on its LD_LIBRARY_PATH, whose old libraries
 # break Entware's git and curl; nothing here needs it.
 unset LD_LIBRARY_PATH
+# Temporary files (a history clone of opencreator-fs, MCU flash copies) on the
+# eMMC: /tmp is RAM.
+export TMPDIR=/usr/data/opencreator/tmp
+mkdir -p "$TMPDIR"
 
 PY=
 for py in /usr/data/python-hf/bin/python3 /usr/data/opencreator/klipper/klippy-env/bin/python /opt/bin/python3; do
@@ -43,14 +47,27 @@ while [ "$i" -lt 120 ] && ! grep -qs ':1BD5 0*:0000 0A' /proc/net/tcp /proc/net/
 done
 
 # Everything a check acts on: the checkout's commit, the MCU firmware list,
-# updates.conf, and the config folder (configs, bases, conflicts).
+# updates.conf, and the configs and their bases. Not other files in the config
+# folder, nor the save_variables file: Klippy and AFC rewrite those during
+# prints, and each write would start Python.
 fingerprint() {
     ref=$(sed -n 's/^ref: //p' "$REPO/.git/HEAD" 2>/dev/null)
     {
         cat "$REPO/.git/HEAD" "$REPO/.git/$ref" "$REPO/.git/packed-refs" \
             "$REPO/mcu-firmware/SHA256SUMS" "$REPO/mcu-firmware/VERSION" "$CONFIG/updates.conf"
-        ls -lRa --full-time "$CONFIG" || ls -lRa "$CONFIG"
+        { ls -lRa --full-time "$CONFIG" || ls -lRa "$CONFIG"; } |
+            grep '\.cfg$' | grep -v ' c5_misc_variables\.cfg$'
     } 2>/dev/null | cksum
+}
+
+# A step put off for a print ("busy" in the state file) waits for the print to
+# end with a curl to Moonraker, instead of 17 MB of Python every minute.
+printing() {
+    grep -q '"busy": true' "$STATE" 2>/dev/null && command -v curl >/dev/null || return 1
+    case "$(curl -s -m 5 'http://127.0.0.1:7125/printer/objects/query?print_stats=state' 2>/dev/null)" in
+        *'"printing"'* | *'"paused"'*) return 0 ;;
+    esac
+    return 1
 }
 
 self_sum=$(cksum <"$SELF")
@@ -58,7 +75,8 @@ last=
 while :; do
     now=$(cut -d. -f1 /proc/uptime)
     due=$(sed -n 's/.*"due": \([0-9][0-9]*\).*/\1/p' "$STATE" 2>/dev/null)
-    if [ -e "$REQUEST" ] || [ "$(fingerprint)" != "$last" ] || { [ -n "$due" ] && [ "$now" -ge "$due" ]; }; then
+    if [ -e "$REQUEST" ] || [ "$(fingerprint)" != "$last" ] ||
+        { [ -n "$due" ] && [ "$now" -ge "$due" ] && ! printing; }; then
         "$PY" "$UPDATER" soc --tick
         last=$(fingerprint)
         # An update replaced this script: carry on in the new one.

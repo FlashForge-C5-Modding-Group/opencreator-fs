@@ -2,7 +2,7 @@
 # oc-switchscreen: switch the touchscreen between GrumpyScreen and HelixScreen.
 #   oc-switchscreen            show which screen is on and running
 #   oc-switchscreen grumpy     turn GrumpyScreen on, HelixScreen off
-#   oc-switchscreen helix      turn HelixScreen on, GrumpyScreen off
+#   oc-switchscreen helix      turn HelixScreen on, GrumpyScreen off (--force on 256 MB printers)
 # One screen at a time, as the installer sets it up: 40-grumpyscreen.sh and
 # 41-helixscreen.sh only start the screen install.json's touchscreen names,
 # and only if its binary is executable; the other one stays on the printer,
@@ -97,9 +97,14 @@ case "${1:-}" in
     grumpy | grumpyscreen)
         switch GrumpyScreen "$GRUMPY" "$SCRIPTS/40-grumpyscreen.sh" "$HELIX" yes ;;
     helix | helixscreen)
+        # 256 MB printers: HelixScreen's extra ~60 MB may run them out of
+        # memory. Allowed only when asked for with --force.
         kb=$(awk '/^MemTotal:/ { print $2; exit }' /proc/meminfo 2>/dev/null)
-        [ -z "$kb" ] || [ "$kb" -ge 393216 ] ||
-            die "HelixScreen needs a 512 MB Creator 5; this one has $((kb / 1024)) MB. GrumpyScreen stays on."
+        if [ -n "$kb" ] && [ "$kb" -lt 393216 ]; then
+            [ "${2:-}" = --force ] ||
+                die "this printer has $((kb / 1024)) MB of RAM; HelixScreen is meant for 512 MB printers and may run it out of memory (freezes, MCU shutdowns). To switch anyway: oc-switchscreen helix --force"
+            echo "oc-switchscreen: HelixScreen on a $((kb / 1024)) MB printer: not recommended." >&2
+        fi
         switch HelixScreen "$HELIX" "$SCRIPTS/41-helixscreen.sh" "$GRUMPY" helix ;;
-    *) echo "usage: oc-switchscreen [grumpy | helix]" >&2; exit 2 ;;
+    *) echo "usage: oc-switchscreen [grumpy | helix [--force]]" >&2; exit 2 ;;
 esac

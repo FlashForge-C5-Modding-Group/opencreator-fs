@@ -5,12 +5,12 @@ installed, but only one runs: `startup/scripts/40-grumpyscreen.sh` and `41-helix
 their screen only when its binary is executable, so the other one is kept on the printer, not
 executable.
 
-**HelixScreen is for 512 MB printers only.** Creator 5 units come with 512 MB or, newer ones,
-256 MB of RAM (`MemTotal` about 470 MB or 225 MB in `/proc/meminfo`); HelixScreen needs about 60 MB
-more than GrumpyScreen, which a 256 MB unit running Klipper and Moonraker doesn't have. Under
-384 MB, the installer doesn't offer HelixScreen and installs GrumpyScreen when an earlier install
-recorded HelixScreen, `oc-switchscreen helix` refuses, and at boot `41-helixscreen.sh` doesn't start
-it while `40-grumpyscreen.sh` runs GrumpyScreen in its place.
+**HelixScreen is meant for 512 MB printers.** Some Creator 5 units have 512 MB of RAM and some
+256 MB (`MemTotal` about 470 MB or 225 MB in `/proc/meminfo`); HelixScreen needs about 60 MB
+more than GrumpyScreen, which a 256 MB unit running Klipper and Moonraker can barely spare. Under
+384 MB, the installer labels HelixScreen *not recommended* and shows a stronger warning (freezes,
+MCU shutdowns, no support) with a countdown before *Install anyway*; it still installs it if you
+insist. `oc-switchscreen helix` needs `--force` there. Nothing blocks it at boot.
 
 ## Switching
 
@@ -19,13 +19,13 @@ Over SSH on the printer:
 ```sh
 oc-switchscreen            # which screen is on, and whether it's running
 oc-switchscreen grumpy     # GrumpyScreen on, HelixScreen off
-oc-switchscreen helix      # HelixScreen on, GrumpyScreen off
+oc-switchscreen helix      # HelixScreen on, GrumpyScreen off (--force on a 256 MB printer)
 ```
 
 It switches right away, no reboot needed, and the choice stays after a reboot. It:
 
-1. refuses HelixScreen on a 256 MB printer, and either switch while a print is running or paused
-   (HelixScreen needs about 60 MB more memory);
+1. refuses HelixScreen on a 256 MB printer unless given `--force`, and either switch while a print
+   is running or paused (HelixScreen needs about 60 MB more memory);
 2. makes the chosen screen's binary executable and the other's not;
 3. stops both screens and their startup loops, then starts the chosen one's startup script;
 4. records the choice in `/usr/data/opencreator/install.json` (`"touchscreen"`), so a later install or

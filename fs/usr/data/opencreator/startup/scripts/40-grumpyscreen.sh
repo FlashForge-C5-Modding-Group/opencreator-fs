@@ -1,21 +1,14 @@
 #!/bin/sh
 GRUMPY=/usr/data/grumpyscreen/grumpyscreen
-[ -f "$GRUMPY" ] || exit 0
+[ -x "$GRUMPY" ] || exit 0
 # The touchscreen chosen at install or with oc-switchscreen (install.json).
 # An update from Moonraker's update manager makes a turned-off screen's binary
 # executable again, so the exec bit alone can't keep it off.
 choice=$(sed -n 's/^ *"touchscreen": *"\([^"]*\)".*/\1/p' /usr/data/opencreator/install.json 2>/dev/null | head -n 1)
-# HelixScreen needs a 512 MB Creator 5 (41-helixscreen.sh won't start it on a
-# 256 MB one): GrumpyScreen stays the screen there.
-if [ "$choice" = helix ] && [ "$(awk '/^MemTotal:/ { print $2; exit }' /proc/meminfo)" -lt 393216 ]; then
-    choice=yes
-    chmod 755 "$GRUMPY"
-fi
 case $choice in
     "" | yes) ;;
     *) chmod 644 "$GRUMPY"; exit 0 ;;
 esac
-[ -x "$GRUMPY" ] || exit 0
 
 TOUCH=$(awk '
     /^N: Name=/ { name = tolower($0) }

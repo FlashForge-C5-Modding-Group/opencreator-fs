@@ -624,6 +624,37 @@ class McuSyncTest(unittest.TestCase):
         self.s.sync_mcu()
         self.assertEqual(self.flashed_sets(), [])
 
+    def test_hot_heater_defers_while_idle(self):
+        self.hexes(**{"eBoard.hex": b"e1"})
+        self.set_flasher()
+        target = {"heater_bed": 80.0}
+        real_api = self.s.api
+        def heaters(path, method="GET", body=None, timeout=10):
+            if "print_stats" in path:
+                return {"result": {"status": {"print_stats": {"state": "standby"},
+                                              "heaters": {"available_heaters": ["extruder", "heater_bed"]}}}}
+            if "=target" in path:
+                return {"result": {"status": {"extruder": {"target": 0.0},
+                                              "heater_bed": {"target": target["heater_bed"]}}}}
+            return real_api(path, method, body, timeout)
+        self.s.api = heaters
+        self.s.sync_mcu()
+        self.assertEqual(self.flashed_sets(), [])
+        self.assertTrue(self.s._busy)
+        target["heater_bed"] = 0.0
+        self.s.sync_mcu()
+        self.assertEqual(self.flashed_sets(), ["eBoard.hex "])
+
+    def test_save_variables_writes_dont_retry_a_conflict(self):
+        cfg = self.tmp / "config"
+        cfg.mkdir(exist_ok=True)
+        (cfg / "printer.cfg").write_text("[printer]\n")
+        before = self.s.config_state()
+        (cfg / up.KLIPPY_WRITTEN[0]).write_text("[Variables]\nx = 1\n")
+        self.assertEqual(self.s.config_state(), before)
+        (cfg / "printer.cfg").write_text("[printer]\nfixed: 1\n")
+        self.assertNotEqual(self.s.config_state(), before)
+
 
 @unittest.skipUnless(shutil.which("git"), "needs git")
 class KalicoSyncTest(unittest.TestCase):

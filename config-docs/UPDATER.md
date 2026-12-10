@@ -96,15 +96,31 @@ template's defaults ahead of the printer's own, after a commit that only mention
 `--urgent` was taken as urgent.
 
 On the SoC, `99-opencreator-updater.sh` is a shell loop that watches cheaply (the
-checkout's commit, `mcu-firmware/SHA256SUMS` and `VERSION`, `updates.conf`, a listing of
-the config folder, the `OC_UPDATE` request) and runs `opencreator_updater.py soc --tick`
-only when one of them changed, or when a step put off for printing, a missing Moonraker
-or a network backoff is due. Python isn't resident between checks: it costs ~17 MB, and
-256 MB printers often have less free. What one check leaves for the next (backoffs, the
-last conflict, what was announced) is kept in `/tmp/opencreator-updater.state`. Each
-check runs the current `opencreator_updater.py`, so a new updater (and an urgent fix in
-it) takes effect at once; the loop restarts itself when an update replaces it. Older,
-resident updaters hand over to the loop the first time they restart into the new file.
+checkout's commit, `mcu-firmware/SHA256SUMS` and `VERSION`, `updates.conf`, the
+`.cfg` files in the config folder and their bases, the `OC_UPDATE` request) and runs
+`opencreator_updater.py soc --tick` only when one of them changed, or when a step put
+off for printing, a missing Moonraker or a network backoff is due. Python isn't
+resident between checks: it costs ~17 MB, and 256 MB printers often have less free.
+What one check leaves for the next (backoffs, the last conflict, what was announced)
+is kept in `/tmp/opencreator-updater.state`. Each check runs the current
+`opencreator_updater.py`, so a new updater (and an urgent fix in it) takes effect at
+once; the loop restarts itself when an update replaces it. Older, resident updaters
+hand over to the loop the first time they restart into the new file.
+
+For 256 MB printers it also:
+
+- leaves out what Klippy and AFC rewrite during prints: the save_variables file
+  (`c5_misc_variables.cfg`) and the config folder's other files neither wake the
+  watcher nor re-run a conflicted merge;
+- waits out a print with a `curl` to Moonraker every minute, not a Python start, when
+  a step is put off for it (`"busy"` in the state file);
+- keeps temporary files (a history clone of opencreator-fs, MCU flash copies) in
+  `/usr/data/opencreator/tmp` on the eMMC, not in `/tmp`, which is RAM;
+- runs network git with small caches and one thread, a 64 MB data limit, `nice 10`
+  and `oom_score_adj` 1000, so a fetch that grows fails in seconds, as the kernel's
+  first victim, instead of freezing Klippy;
+- treats a heater that's on as busy: Kalico and MCU updates wait until every heater
+  target is 0, as well as for an idle print state.
 
 **No base yet** (an old install, or a file the updater hasn't seen): it looks
 through the template's git history for a version your live file is an unedited
@@ -169,7 +185,10 @@ Once per opencreator-fs commit, after the configs, the updater brings the Kalico
 `git fetch` of that branch and a reset to it, as the installer does. That way a config that needs
 newer Kalico doesn't arrive without it.
 
-- Not while printing; it's tried again at the next check.
+- Not while printing or with a heater on; it's tried again at the next check.
+- Not while Moonraker's update manager is working on the checkout (`index.lock` or
+  `shallow.lock` present); tried again a minute later. A fetch that fails or is
+  stopped leaves no half-received pack (`objects/pack/tmp_*` is removed).
 - A checkout with local changes (`git status`, untracked files don't count) or not on a branch is
   left as it is, and noted in the log.
 - A failed fetch (no network) is tried again 2 minutes later, then after twice as long each time, up to
