@@ -97,6 +97,9 @@ case "${1:-}" in
     grumpy | grumpyscreen)
         switch GrumpyScreen "$GRUMPY" "$SCRIPTS/40-grumpyscreen.sh" "$HELIX" yes ;;
     helix | helixscreen)
+        kb=$(awk '/^MemTotal:/ { print $2; exit }' /proc/meminfo 2>/dev/null)
+        [ -z "$kb" ] || [ "$kb" -ge 393216 ] ||
+            die "HelixScreen needs a 512 MB Creator 5; this one has $((kb / 1024)) MB. GrumpyScreen stays on."
         switch HelixScreen "$HELIX" "$SCRIPTS/41-helixscreen.sh" "$GRUMPY" helix ;;
     *) echo "usage: oc-switchscreen [grumpy | helix]" >&2; exit 2 ;;
 esac

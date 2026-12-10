@@ -9,6 +9,13 @@ case $choice in
     "" | helix) ;;
     *) chmod 644 "$HELIX_DIR/bin/helix-screen"; exit 0 ;;
 esac
+# HelixScreen needs a 512 MB Creator 5 (MemTotal about 470 MB); on a 256 MB one
+# it starves Klipper, so 40-grumpyscreen.sh runs GrumpyScreen instead.
+if [ "$(awk '/^MemTotal:/ { print $2; exit }' /proc/meminfo)" -lt 393216 ]; then
+    echo "$(date '+%F %T') HelixScreen needs a 512 MB printer; GrumpyScreen runs instead" >> /tmp/helixscreen-launcher.log
+    chmod 644 "$HELIX_DIR/bin/helix-screen"
+    exit 0
+fi
 # Static binaries; the stack's library path is not for them.
 unset LD_LIBRARY_PATH
 
