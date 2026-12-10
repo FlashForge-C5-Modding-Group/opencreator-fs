@@ -667,7 +667,7 @@ the modules before configuring feeder hardware that needs them.
 The **purge_wipe** switch (default off, `C5_MISC_PURGE_WIPE_ON`/`_OFF`,
 `purge_wipe_default` in `printer.creator5.cfg`) wipes the nozzle on a pad beside
 the purge spot after every `C5_TOOL_PURGE`: print start, filament load, runout
-continue and resume. It needs a wiper pad fixed to the frame next to the purge
+continue and resume, and after every notower purge (`C5_PURGE_WIPE_NOW`). It needs a wiper pad fixed to the frame next to the purge
 spot, such as the Creator 5 wiper mod at X265
 ([OC Purge Bin with Wiper](https://makerworld.com/en/models/3706096-oc-purge-bin-with-wiper-for-creator5)
 on MakerWorld). Stock printers have none, so leave it off without one.
@@ -677,7 +677,8 @@ X262.5).** When printing, the bed comes up to nozzle height and hits anything
 mounted over it. The firmware only knows the two pad corners; it can't see the
 mount.
 
-After the purge and its 5 mm retract, the part fan runs at full for 3 s so the
+After the purge and its 5 mm retract, the part fan runs at full for 2 s
+(`FAN_TIME`) so the
 purged strand hardens and the pad can knock it off. Then the nozzle strokes over
 the pad, and the fan goes back to its speed. The wipe moves only X and Y: the
 pad is on the frame, so the bed height doesn't matter. Its only Z move: if the
@@ -691,6 +692,23 @@ spot. The stroke count is always odd, so they end at the corner nearest it. Then
 the head goes back to the purge spot and leaves as it does after any purge.
 `C5_COOL_FOR_DOCK` is unchanged: it still uses the front wiper, which is on the
 bed and never used mid-print.
+
+**Circle wipe.** `SHAPE=CIRCLE` wipes in loops of a circle instead of strokes.
+The circle's centre walks along the pad's long side, from the end farther from
+the purge spot to the nearer one, over `LOOPS` loops (1 to 200, 30 by
+default). Its `DIAMETER` (0.5 to 13 mm, 3 by default) is capped to the pad's
+short side, so asking for more than the pad is wide gives a circle exactly as
+wide as the pad. Each circle is drawn as 48 straight moves. `C5_PURGE_WIPE_TRACE`
+shows three loops of it. `SHAPE=STROKES` (or `STRAIGHT`) goes back to strokes.
+
+**Wipe acceleration.** `ACCEL=` (mm/s²) sets the acceleration of the wipe
+moves, for either shape. A fast wipe with many strokes jolts the head at every
+stroke end; a lower acceleration softens that without slowing the strokes
+much. Measured on one Creator 5 Pro with 25 strokes on the X265 pad: 8000 mm/s²
+at 12000 mm/min ran smoother than 30000 mm/s² at 8000 mm/min, and was quicker
+(2.12 s against 2.36 s). The printer's acceleration is put back after the wipe,
+so a wipe mid-print never leaves the print at the wipe's. `ACCEL=0`, or leaving
+it unset, keeps the printer's own.
 
 The pad ships set for that wiper mod, as measured on our printer: X265.5 Y246 to
 X267 Y258, 25 strokes at 4500 mm/min, along Y from Y246 to Y258, stepping
@@ -740,8 +758,10 @@ still runs and the wipe is skipped with "Not wiping:" and the reason.
 `RESUME` skips its 3 s fan blast when the purge just wiped, because the wipe ran
 the fan itself. A wipe skipped by the check still gets the fan. Status fields:
 `purge_wipe_x1`, `purge_wipe_y1`, `purge_wipe_x2`, `purge_wipe_y2`,
-`purge_wipe_passes`, `purge_wipe_speed`, `purge_wipe_min_x`, `purge_wipe_max_x`,
-`purge_wipe_min_y`, and `purge_wiped` (true when the last `C5_TOOL_PURGE` wiped).
+`purge_wipe_passes`, `purge_wipe_speed`, `purge_wipe_shape`,
+`purge_wipe_circle_diameter`, `purge_wipe_circle_loops`, `purge_wipe_accel` (0
+when unset), `purge_wipe_fan_seconds`, `purge_wipe_min_x`, `purge_wipe_max_x`, `purge_wipe_min_y`, and
+`purge_wiped` (true when the last `C5_TOOL_PURGE` wiped).
 
 ### Set up and test your pad
 
@@ -763,7 +783,7 @@ flush on its clip. The pad is already set: start at step 4.
 5. Turn the wipe on: `C5_MISC_PURGE_WIPE_ON`.
 6. Hot check: `C5_AUTO_NOZZLE_Z T=0 HOTEND=220` heats T0 and sets its nozzle
    Z, then `C5_TOOL_PURGE LENGTH=20` purges 20 mm. You should see the purge,
-   3 s of full fan, the strokes on the pad, the head back at the purge spot,
+   2 s of full fan, the strokes on the pad, the head back at the purge spot,
    then the fan back to its speed.
    `C5_LEAVE_PURGE_BUCKET` takes the head 5 mm out along X, out of the bucket
    corner.
@@ -780,6 +800,10 @@ flush on its clip. The pad is already set: start at step 4.
 | `C5_PURGE_WIPE` | Shows the pad, the stroke count and speed, and where a pad may sit. If the pad fails the check, it adds "Not wiping:" and the reason. |
 | `C5_PURGE_WIPE X1= Y1= X2= Y2=` | Sets and saves a new pad by two opposite corners. |
 | `C5_PURGE_WIPE PASSES= SPEED=` | Sets and saves the stroke count (1 to 25, odd) and the stroke speed (mm/min, 300 to 12000). Either one alone works. |
+| `C5_PURGE_WIPE SHAPE= DIAMETER= LOOPS=` | Sets and saves the shape (`STROKES` or `CIRCLE`), the circle's diameter (mm, 0.5 to 13, at most the pad's width) and its loops (1 to 200). Any one alone works. |
+| `C5_PURGE_WIPE ACCEL=` | Sets and saves the wipe moves' acceleration (mm/s², up to 100000). `ACCEL=0` keeps the printer's own. |
+| `C5_PURGE_WIPE FAN_TIME=` | Sets and saves how long the part fan runs at full before the wipe moves (seconds, 0 to 30, 2 by default). `purge_wipe_fan_seconds` in `[creator5_toolchanger]` sets the default. |
+| `C5_PURGE_WIPE_NOW` | Wipes now, from the purge spot, as after `C5_TOOL_PURGE`. For macros that purge on their own, such as notower. Does nothing with the switch off; away from the purge spot or with a failing pad it says "Not wiping:" and why. |
 | `C5_PURGE_WIPE_TRACE` | Runs the whole wipe trip slowly, with no purge and no fan. The nozzle may be cold. Needs a tool attached; refused during a print. |
 | `C5_AUTO_NOZZLE_Z T=<tool> HOTEND=<°C>` | Heats a tool and sets its nozzle Z: the setup for a test purge. |
 | `C5_TOOL_PURGE LENGTH=<mm>` | Purges at the purge spot. With the wipe on, then the fan, the strokes, and back to the purge spot. |

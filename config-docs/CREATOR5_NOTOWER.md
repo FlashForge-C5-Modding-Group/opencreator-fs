@@ -49,14 +49,20 @@ line (`; poop=0.05`, the `;` is optional) and it uses more than one tool.
      there's none), so it doesn't purge hotter and then cool down on the print,
      and waits until it's within 2 °C. It heats at the bucket, so ooze lands
      there;
-   - runs the part cooling fan at full and purges `grams / density / filament
-     area` mm, in moves of at most 100 mm (`max_extrude_only_distance` is 500),
-     at `flow` mm³/s, so the purge sets in the bucket as it comes out;
+   - runs the part cooling fan at `purge_fan` (full by default, so the purge
+     sets as it comes out; 0 lets it pile up and curl in the bucket) and purges
+     `grams / density / filament area` mm, in moves of at most 100 mm
+     (`max_extrude_only_distance` is 500), at `flow` mm³/s;
    - retracts the tool's `RETRACT<n>` (else `retract`) mm, against oozing on
      the way back. The slicer pushes its tool-change retraction back out on the
      tool's first move after the change (`G1 E3` for 3 mm); retracting the same
      length here means that push only refills the nozzle instead of leaving a
-     blob on the part. It puts the fan back
+     blob on the part;
+   - with the **purge_wipe** switch on, wipes the nozzle on the pad
+     (`C5_PURGE_WIPE_NOW`, see the toolchanger page's Purge wipe), as the
+     other purges do. With it off, or on a Kalico without that command, there
+     is no wipe;
+   - puts the fan back
      to the print's speed as the retract ends and leaves straight away: 5 mm
      along X out of the bucket corner (`C5_LEAVE_PURGE_BUCKET`), then out
      through `prep_approach_x/y` (X250 Y250), the way it came in, at
@@ -81,6 +87,7 @@ In `[gcode_macro _OC_NOTOWER]` in `printer.creator5.cfg`:
 | `variable_flow` | 10.0 | purge flow, mm³/s |
 | `variable_retract` | 1.0 | retract after the purge, mm, for tools the file gives no `RETRACT<n>` for |
 | `variable_default_density` | 1.24 | g/cm³ when the slicer gives no density (PLA) |
+| `variable_purge_fan` | 1.0 | part fan during the purge, 0 to 1. With the purge wipe on, the wipe runs the fan at full for `FAN_TIME` (2 s by default) after the purge either way |
 
 `_OC_NOTOWER` on its own prints whether notower is armed and how much it purges.
 
