@@ -5,7 +5,7 @@
 # reports to the console; it follows updates.conf (mode: off refuses).
 REQUEST=/tmp/opencreator-update.request
 
-if ! grep -q opencreator_updater.py /proc/[0-9]*/cmdline 2>/dev/null; then
+if ! grep -qE 'opencreator_updater\.py|99-opencreator-updater\.sh' /proc/[0-9]*/cmdline 2>/dev/null; then
     echo "The OpenCreator updater isn't running; reboot the printer and try again."
     exit 1
 fi

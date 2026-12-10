@@ -21,7 +21,7 @@ merges the template's changes into your live config. It keeps:
 | --- | --- | --- |
 | Templates | every `.cfg` under `fs/usr/data/config/`, subfolders included (`AFC/`, `KAMP_LiTE/`), in the opencreator-fs checkout (`/usr/data/opencreator/opencreator-fs`) | every `.cfg` under `pi/config/`, subfolders included, and `pi/config/.fluidd-theme/*` in the opencreator-tunnel checkout |
 | Live config | `/usr/data/opencreator/klipper/config` | `~/printer_data/config` (`OC_UPDATER_CONFIG_DIR`) |
-| When | Watches the checkout every 60 s; what it does with a new commit depends on `updates.conf` (see [Update mode](#update-mode-soc)) | Once, each time Moonraker's update manager pulls opencreator-tunnel |
+| When | Checked every 60 s; what it does with a new commit depends on `updates.conf` (see [Update mode](#update-mode-soc)) | Once, each time Moonraker's update manager pulls opencreator-tunnel |
 | Also | Updates OpenCreator's own folders (startup scripts, firmwareExe launcher, Moonraker components, Fluidd layout, plugin manager, nginx snippets), Kalico and the MCU firmware | Pulls Klipper (`OC_UPDATER_KLIPPER_DIR`) |
 | Log | `/tmp/opencreator-updater.log` | the service's journal (`journalctl -u opencreator-updater`) |
 
@@ -95,9 +95,16 @@ the last one (the printer's calibration) and saves the old file as
 template's defaults ahead of the printer's own, after a commit that only mentioned
 `--urgent` was taken as urgent.
 
-The updater restarts itself when an update replaces `opencreator_updater.py`, so a
-new updater (and an urgent fix in it) runs within a minute, not after a reboot.
-Updaters from before that only switch to the new one at the next reboot.
+On the SoC, `99-opencreator-updater.sh` is a shell loop that watches cheaply (the
+checkout's commit, `mcu-firmware/SHA256SUMS` and `VERSION`, `updates.conf`, a listing of
+the config folder, the `OC_UPDATE` request) and runs `opencreator_updater.py soc --tick`
+only when one of them changed, or when a step put off for printing, a missing Moonraker
+or a network backoff is due. Python isn't resident between checks: it costs ~17 MB, and
+256 MB printers often have less free. What one check leaves for the next (backoffs, the
+last conflict, what was announced) is kept in `/tmp/opencreator-updater.state`. Each
+check runs the current `opencreator_updater.py`, so a new updater (and an urgent fix in
+it) takes effect at once; the loop restarts itself when an update replaces it. Older,
+resident updaters hand over to the loop the first time they restart into the new file.
 
 **No base yet** (an old install, or a file the updater hasn't seen): it looks
 through the template's git history for a version your live file is an unedited

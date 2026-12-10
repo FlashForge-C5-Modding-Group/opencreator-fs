@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import os
 import pathlib
 import shutil
@@ -905,11 +906,22 @@ class UpdateModeTest(unittest.TestCase):
         self.s.tick()
         self.assertEqual(self.passes, [1, 1])
 
-    def test_wait_returns_early_for_a_request(self):
-        self.s.request_file.write_text("1")
-        start = up.time.monotonic()
-        self.s.wait(30)
-        self.assertLess(up.time.monotonic() - start, 1)
+    def test_tick_state_carries_over_to_the_next_process(self):
+        self.set_mode("mode: auto\n")
+        self.s.state_file = self.tmp / "state"
+        key = (self.s.head(), self.s.config_state())
+        self.s._retry.failed(key)                           # a merge that failed on the network
+        self.s.save_state()
+        due = json.loads(self.s.state_file.read_text())["due"]
+        self.assertGreaterEqual(due, up.uptime() + up.RETRY_FIRST - 1)
+        nxt = up.SocUpdater(config_dir=self.config, clone=self.repo, ocdir=self.tmp / "oc",
+                            log_path=self.tmp / "log", model_detect=None, state_file=self.s.state_file)
+        nxt.request_file = self.s.request_file
+        nxt.api = self.s.api
+        nxt.sync_kalico = nxt.sync_mcu = lambda: None
+        nxt.run_tick()                                      # still backing off: nothing merged
+        self.assertFalse((self.config / "p.cfg").exists())
+        self.assertFalse(nxt._retry.ready(key))
 
     def test_update_command_executable(self):
         s = up.SocUpdater(config_dir=self.tmp / "c2", clone=self.tmp / "clone", ocdir=self.tmp / "oc",
