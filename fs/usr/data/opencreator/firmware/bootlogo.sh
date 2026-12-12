@@ -10,7 +10,7 @@ LOG=/tmp/opencreator.log
 # The UI owns the screen once it runs; tunneled mode hands the boot to
 # tunneled.sh, which brings no OpenCreator UI
 ui_running() {
-	pidof grumpyscreen helix-screen c5video >/dev/null 2>&1 ||
+	pidof grumpyscreen helix-screen c5screen c5video >/dev/null 2>&1 ||
 		grep -q 'Launching Tunneled Script' "$LOG" 2>/dev/null
 }
 
@@ -25,7 +25,7 @@ reached() {
 	1) grep -q ' /etc ' /proc/mounts ;;
 	2) [ -d /tmp/opencreator.boot ] ;;
 	3) grep -q 'Launching Startup Scripts' "$LOG" 2>/dev/null ;;
-	4) grep -q 'Launched: 4[01]-' "$LOG" 2>/dev/null ;;
+	4) grep -q 'Launched: 4[012]-' "$LOG" 2>/dev/null ;;
 	esac
 }
 

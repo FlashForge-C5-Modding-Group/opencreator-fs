@@ -38,9 +38,9 @@ When `driver.sh` starts OpenCreator, it also starts `firmware/bootlogo.sh`. Stoc
 | 1 | Preparing the system | `app_startup.sh` has mounted `/etc` |
 | 2 | Starting OpenCreator | `firmwareExe` took the boot lock |
 | 3 | Starting services | `startup.sh` is launching the scripts |
-| 4 | Starting the touchscreen | `40-grumpyscreen.sh` or `41-helixscreen.sh` was launched |
+| 4 | Starting the touchscreen | `40-grumpyscreen.sh`, `41-helixscreen.sh` or `42-c5screen.sh` was launched |
 
-It stops when GrumpyScreen, HelixScreen or the boot video runs, when tunneled mode takes the boot, or after 3 minutes. It also unbinds the framebuffer console that custom kernels show boot messages on, as `41-helixscreen.sh` does. The frames come from `tools/gen-bootlogo.py`: the logo and title sit where the installer's boot logo has them, drawn at 800x480 and turned a quarter turn counter-clockwise for the portrait framebuffer. A boot that `app_startup.sh` takes over shows no progress.
+It stops when GrumpyScreen, HelixScreen, c5screen or the boot video runs, when tunneled mode takes the boot, or after 3 minutes. It also unbinds the framebuffer console that custom kernels show boot messages on, as `41-helixscreen.sh` does. The frames come from `tools/gen-bootlogo.py`: the logo and title sit where the installer's boot logo has them, drawn at 800x480 and turned a quarter turn counter-clockwise for the portrait framebuffer. A boot that `app_startup.sh` takes over shows no progress.
 
 ## Wi-Fi
 
