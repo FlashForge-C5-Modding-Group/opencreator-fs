@@ -142,6 +142,27 @@ trust_own_subnet() {
         cat "$conf.tmp" > "$conf" && log_launcher "moonraker.conf: trusting this printer's network $net"
     rm -f "$conf.tmp"
 }
+# Your own Moonraker config: every .conf in custom/moonraker is included at the
+# end, after the plugins, so its values win. Moonraker refuses an include that
+# matches no files, so the folder always keeps one file of comments; it also
+# refuses the same include twice. Checked before each start, after the plugin
+# manager has added its own line; replaced in one go, in case the power goes.
+custom_moonraker() {
+    conf=$OC/config/moonraker.conf
+    dir=$OC/config/custom/moonraker
+    inc='[include custom/moonraker/*.conf]'
+    mkdir -p "$dir"
+    [ -f "$dir/00-keep.conf" ] || printf '%s\n' \
+        "# Keeps [include custom/moonraker/*.conf] in moonraker.conf matching while" \
+        "# this folder has nothing else. Put your own Moonraker settings in a file" \
+        "# of your own next to this one, ending in .conf." > "$dir/00-keep.conf"
+    [ -f "$conf" ] || return 0
+    grep -q '^[[:space:]]*\[include  *custom/moonraker/\*\.conf *\]' "$conf" && return 0
+    cp -p "$conf" "$conf.oc-new" && printf '\n%s\n' "$inc" >> "$conf.oc-new" &&
+        [ "$(tail -n 1 "$conf.oc-new")" = "$inc" ] && sync && mv "$conf.oc-new" "$conf" &&
+        log_launcher "moonraker.conf: added $inc"
+    rm -f "$conf.oc-new"
+}
 
 log_launcher "Launching WebUI..."
 /usr/prog/nginx/sbin/nginx -p /usr/prog/nginx -c /usr/prog/nginx/conf/nginx.conf
@@ -155,6 +176,7 @@ while true; do
     if [ -x "$MPY" ]; then
         [ -f /usr/data/opencreator/plugin-manager/oc-plugin ] &&
             sh /usr/data/opencreator/plugin-manager/oc-plugin sync --only moonraker >> "$LAUNCHER_LOG" 2>&1
+        custom_moonraker
         [ -f "$REPO" ] && sh "$REPO" exclude >> "$LAUNCHER_LOG" 2>&1
         point_cameras
         trust_own_subnet
