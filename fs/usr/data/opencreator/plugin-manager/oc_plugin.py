@@ -1080,6 +1080,35 @@ def cmd_install(p, a):
     return 0
 
 
+def pull(root):
+    """Fast-forwards a plugin checkout. When the plugin's repository was rewritten from scratch (its new
+    history shares no commit with this checkout, e.g. one fresh commit force-pushed over the old ones),
+    follows the new history instead of failing on every update: fetch and reset to the remote branch.
+    Anything else that stops the fast-forward (no network, local commits) still fails as before, and a
+    checkout with edits to tracked files is never reset; untracked files (settings, data) stay either way."""
+    try:
+        git("pull", "--ff-only", cwd=root)
+        return
+    except PluginError as e:
+        pulled = e
+    branch = git("rev-parse", "--abbrev-ref", "HEAD", cwd=root)
+    if branch == "HEAD":
+        raise pulled
+    git("fetch", "origin", cwd=root)
+    remote = "origin/" + branch
+    try:
+        git("merge-base", "HEAD", remote, cwd=root)
+    except PluginError:
+        pass                          # no common commit: the history was replaced
+    else:
+        raise pulled
+    if git("status", "--porcelain", "--untracked-files=no", cwd=root):
+        raise PluginError("%s: the plugin's history was rewritten and this copy has local changes; "
+                          "reinstall it to update" % os.path.basename(root))
+    git("reset", "--hard", remote, cwd=root)
+    print("%s: its history was rewritten upstream; now following %s" % (os.path.basename(root), remote))
+
+
 def cmd_update(p, a):
     roots = installed(p) if a.id is None else [find(p, a.id)]
     services = set()
@@ -1088,7 +1117,7 @@ def cmd_update(p, a):
             print("%s: not a git checkout, reinstall it to update" % os.path.basename(root))
             continue
         before = git("rev-parse", "HEAD", cwd=root)
-        git("pull", "--ff-only", cwd=root)
+        pull(root)
         if git("rev-parse", "HEAD", cwd=root) != before:
             try:
                 m = load_manifest(root)
