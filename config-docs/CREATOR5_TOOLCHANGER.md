@@ -552,8 +552,10 @@ bucket path still needs a hardware check; it is not the touchscreen's long
 straight-line XY path.
 
 The eboard check needs the extruder drivers in StealthChop
-(`stealthchop_threshold: 999999` on each `[tmc2209 extruder*]`); in
-SpreadCycle `SG_RESULT` stays near zero and no candidate ever passes.
+(`stealthchop_threshold: 999999` on each `[tmc2209 extruder*]`). The
+shipped config runs them in SpreadCycle (`stealthchop_threshold: 0`), where
+`SG_RESULT` stays near zero and no candidate ever passes, so the check can
+only be tried after switching all four sections to StealthChop.
 
 `PAUSE` and `RESUME` (`mainsail.cfg`) never raise the bed above the paused
 height. Before any travel, `PAUSE` lowers the bed `variable_z_clearance` (2 mm)
