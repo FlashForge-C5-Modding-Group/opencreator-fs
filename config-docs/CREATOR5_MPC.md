@@ -6,7 +6,7 @@ MPC replaces hotend PID on Kalico only. It needs both the MPC overlay and
 ## Enable and calibrate
 
 1. Copy `kalico/printer.kalico_mpc.cfg` next to `printer.cfg` (Kalico only).
-   It enables `control: mpc` on all four hotends with `heater_power: 50`.
+   It enables `control: mpc` on all four hotends with `heater_power: 36`.
    Enable `[include printer.mpc.cfg]` and `[include printer.kalico_mpc*.cfg]`
    if commented out. Keep the macros after `AFC/AFC.cfg` so they wrap AFC's
    `M109`; the native layout already enables these includes.
@@ -21,6 +21,20 @@ MPC replaces hotend PID on Kalico only. It needs both the MPC overlay and
 Calibration refuses stock Klipper or heaters still using PID. To return to
 PID, remove the overlay, restore `control = pid` for each extruder, restart
 and run `C5_PID_CALIBRATE`.
+
+## Heater power
+
+The nozzle heaters are PTC elements: their output falls as they heat. MPC
+takes one fixed `heater_power`, which Kalico recommends setting to the
+output at printing temperature. The overlay uses **36 W**, measured on a
+Creator 5 Pro T0: about 48 W cold (24 V across about 12 Ω) and about 76% of
+that near 250 °C, from full-power heat-up and cool-down rates. A flow test
+at 250 °C with this value held within 2 °C at 16 mm³/s.
+
+**Recalibrate after changing it.** `block_heat_capacity`, `ambient_transfer`
+and `fan_ambient_transfer` are calculated from `heater_power`. If your
+installed overlay still says `heater_power: 50`, change all four to 36,
+restart and run `C5_MPC_CALIBRATE`.
 
 ## Filament material from Orca
 
