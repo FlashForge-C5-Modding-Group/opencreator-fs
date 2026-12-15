@@ -21,12 +21,49 @@ merges the template's changes into your live config. It keeps:
 | --- | --- | --- |
 | Templates | every `.cfg` under `fs/usr/data/config/`, subfolders included (`AFC/`, `KAMP_LiTE/`), in the opencreator-fs checkout (`/usr/data/opencreator/opencreator-fs`) | every `.cfg` under `pi/config/`, subfolders included, and `pi/config/.fluidd-theme/*` in the opencreator-tunnel checkout |
 | Live config | `/usr/data/opencreator/klipper/config` | `~/printer_data/config` (`OC_UPDATER_CONFIG_DIR`) |
-| When | Watches the checkout every 60 s; applies each new commit | Once, each time Moonraker's update manager pulls opencreator-tunnel |
+| When | Checked every 60 s; what it does with a new commit depends on `updates.conf` (see [Update mode](#update-mode-soc)) | Once, each time Moonraker's update manager pulls opencreator-tunnel |
 | Also | Updates OpenCreator's own folders (startup scripts, firmwareExe launcher, Moonraker components, Fluidd layout, plugin manager, nginx snippets), Kalico and the MCU firmware | Pulls Klipper (`OC_UPDATER_KLIPPER_DIR`) |
 | Log | `/tmp/opencreator-updater.log` | the service's journal (`journalctl -u opencreator-updater`) |
 
 It doesn't restart Klipper (the automatic restart is commented out for now). After an
 update, restart the Klipper service yourself to load the new configs and code.
+
+## Update mode (SoC)
+
+`updates.conf` in the config folder says what happens when Moonraker's update
+manager downloads a new opencreator-fs commit (Update in Fluidd or Mainsail only
+downloads it into the checkout):
+
+```
+mode: auto
+```
+
+| Mode | |
+| --- | --- |
+| `off` | Nothing is installed, and the updater makes no network connections. For printers kept off the internet. `OC_UPDATE` is refused. |
+| `manual` | Nothing is installed until you run `OC_UPDATE`. A downloaded commit that isn't installed yet is reported once in the console. |
+| `auto` | Each new commit is installed right away. The default, and the behavior before `updates.conf`. |
+
+Installing covers everything below: configs, OpenCreator's own folders,
+Kalico and the MCU firmware. No file, or no `mode:` line, counts as `auto`; the
+updater writes the file with `mode: auto` when it's missing. A value other than
+these three counts as `manual`, so a typo never installs anything. It's read every
+minute, so a change takes effect without a reboot.
+
+`OC_UPDATE` (a macro, so a button in Fluidd and Mainsail) runs
+`startup/commands/oc-update`, which leaves `/tmp/opencreator-update.request` for
+the updater; the updater picks it up within a few seconds and does one full pass.
+The updater does the work rather than the macro's shell command, because an MCU
+flash restarts Klipper, which would stop a command Klipper started.
+
+- Refused while printing, or while Moonraker can't confirm the printer is idle,
+  so an update is never half applied.
+- A config conflict is merged again on each `OC_UPDATE` (on its own, a conflicted
+  commit is only retried once the configs change), and a step that failed on the
+  network is tried again at once, without waiting out its backoff.
+- The result is reported in the console: done, or finished with problems (see
+  the log).
+- `soc --once` (below) ignores the mode: running it by hand is asking for it.
 
 ## How a config is merged
 
@@ -58,15 +95,45 @@ the last one (the printer's calibration) and saves the old file as
 template's defaults ahead of the printer's own, after a commit that only mentioned
 `--urgent` was taken as urgent.
 
-The updater restarts itself when an update replaces `opencreator_updater.py`, so a
-new updater (and an urgent fix in it) runs within a minute, not after a reboot.
-Updaters from before that only switch to the new one at the next reboot.
+On the SoC, `99-opencreator-updater.sh` is a shell loop that watches cheaply (the
+checkout's commit, `mcu-firmware/SHA256SUMS` and `VERSION`, `updates.conf`, the
+`.cfg` files in the config folder and their bases, the `OC_UPDATE` request) and runs
+`opencreator_updater.py soc --tick` only when one of them changed, or when a step put
+off for printing, a missing Moonraker or a network backoff is due. Python isn't
+resident between checks: it costs ~17 MB, and 256 MB printers often have less free.
+What one check leaves for the next (backoffs, the last conflict, what was announced)
+is kept in `/tmp/opencreator-updater.state`. Each check runs the current
+`opencreator_updater.py`, so a new updater (and an urgent fix in it) takes effect at
+once; the loop restarts itself when an update replaces it. Older, resident updaters
+hand over to the loop the first time they restart into the new file.
+
+For 256 MB printers it also:
+
+- leaves out what Klippy and AFC rewrite during prints: the save_variables file
+  (`c5_misc_variables.cfg`) and the config folder's other files neither wake the
+  watcher nor re-run a conflicted merge;
+- waits out a print with a `curl` to Moonraker every minute, not a Python start, when
+  a step is put off for it (`"busy"` in the state file);
+- keeps temporary files (a history clone of opencreator-fs, MCU flash copies) in
+  `/usr/data/opencreator/tmp` on the eMMC, not in `/tmp`, which is RAM;
+- runs network git with small caches and one thread, a 64 MB data limit, `nice 10`
+  and `oom_score_adj` 1000, so a fetch that grows fails in seconds, as the kernel's
+  first victim, instead of freezing Klippy;
+- treats a heater that's on as busy: Kalico and MCU updates wait until every heater
+  target is 0, as well as for an idle print state.
 
 **No base yet** (an old install, or a file the updater hasn't seen): it looks
 through the template's git history for a version your live file is an unedited
 copy of, and merges from that. A shallow checkout is looked through first, then a
-temporary full clone. Without an exact match, it doesn't guess: the file is a
-conflict, and nothing is touched.
+temporary full clone. The plugin manager's `[include plugins/*.cfg]` line and blank
+lines at the end of the file don't count against a match (adding that line rewrites
+them); the merge keeps the line like any edit of yours. Without an exact match, it
+doesn't guess: the file is a conflict, and nothing is touched.
+
+When that clone fails (no network), the merge is tried again 2 minutes later, then
+after twice as long each time, up to 6 hours; a new commit or a change to the configs
+tries it at once. Every clone and fetch is stopped after 5 minutes, so a network that
+drops packets can't hold the updater up.
 
 A run counts as applied (`.opencreator-updater/applied-commit`) only when every
 config merged. A conflict leaves it unapplied. It's tried again when a config
@@ -118,10 +185,14 @@ Once per opencreator-fs commit, after the configs, the updater brings the Kalico
 `git fetch` of that branch and a reset to it, as the installer does. That way a config that needs
 newer Kalico doesn't arrive without it.
 
-- Not while printing; it's tried again at the next check.
+- Not while printing or with a heater on; it's tried again at the next check.
+- Not while Moonraker's update manager is working on the checkout (`index.lock` or
+  `shallow.lock` present); tried again a minute later. A fetch that fails or is
+  stopped leaves no half-received pack (`objects/pack/tmp_*` is removed).
 - A checkout with local changes (`git status`, untracked files don't count) or not on a branch is
   left as it is, and noted in the log.
-- A failed fetch (no network) is tried again at the next check.
+- A failed fetch (no network) is tried again 2 minutes later, then after twice as long each time, up to
+  6 hours. The next OpenCreator update tries it at once.
 - Klipper isn't restarted for it: an MCU flash restarts it, or restart it yourself.
 - `soc --once --no-kalico` skips it.
 

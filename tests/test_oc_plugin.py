@@ -285,6 +285,35 @@ class PluginTest(unittest.TestCase):
         self.assertEqual(self.run_cli("update", "hello", "--no-restart"), 0)
         self.assertEqual(oc.load_manifest(str(installed))["requires"], {})
 
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_update_follows_a_rewritten_history(self):
+        g = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+        subprocess.run(["git", "init", "-q", "-b", "main", str(self.src)], check=True)
+        subprocess.run(g + ["-C", str(self.src), "add", "-A"], check=True)
+        subprocess.run(g + ["-C", str(self.src), "commit", "-qm", "old"], check=True)
+        self.assertEqual(self.run_cli("install", "file://" + str(self.src), "--no-restart"), 0)
+        installed = self.tmp / "plugins" / "hello"
+        write(installed / "data" / "settings.json", "{}")        # untracked user data survives
+        # the upstream history is replaced by one fresh commit, as after a force push of an orphan branch
+        subprocess.run(g + ["-C", str(self.src), "checkout", "-q", "--orphan", "fresh"], check=True)
+        data = json.loads((self.src / oc.MANIFEST).read_text())
+        data["version"] = "2.0.0"
+        (self.src / oc.MANIFEST).write_text(json.dumps(data))
+        subprocess.run(g + ["-C", str(self.src), "add", "-A"], check=True)
+        subprocess.run(g + ["-C", str(self.src), "commit", "-qm", "fresh"], check=True)
+        subprocess.run(g + ["-C", str(self.src), "branch", "-q", "-M", "fresh", "main"], check=True)
+        self.assertEqual(self.run_cli("update", "hello", "--no-restart"), 0)
+        self.assertEqual(oc.load_manifest(str(installed))["version"], "2.0.0")
+        self.assertTrue((installed / "data" / "settings.json").exists())
+        # an edit to a tracked file blocks the reset instead of being thrown away
+        subprocess.run(g + ["-C", str(self.src), "checkout", "-q", "--orphan", "again"], check=True)
+        subprocess.run(g + ["-C", str(self.src), "commit", "-qm", "again"], check=True)
+        subprocess.run(g + ["-C", str(self.src), "branch", "-q", "-M", "again", "main"], check=True)
+        edited = (installed / oc.MANIFEST).read_text() + "\n"
+        (installed / oc.MANIFEST).write_text(edited)
+        self.assertNotEqual(self.run_cli("update", "hello", "--no-restart"), 0)
+        self.assertEqual((installed / oc.MANIFEST).read_text(), edited)
+
     # ---- catalog
 
     def write_catalog(self, entries):

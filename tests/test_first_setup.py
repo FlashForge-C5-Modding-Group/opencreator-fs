@@ -27,7 +27,8 @@ class FirstSetupTest(unittest.TestCase):
         self.assertIn("previous settings have been imported", text)
 
     def test_pages_and_their_switches(self):
-        pages = {1: ("FLOW", "flow_calibration"), 2: ("PURGE", "purge"), 3: ("CLOG", "clog_detection"), 4: ("SOAK", "bed_soak")}
+        # The flow calibration page is removed entirely
+        pages = {1: ("PURGE", "purge"), 2: ("CLOG", "clog_detection"), 3: ("SOAK", "bed_soak")}
         for step, (param, pin) in pages.items():
             with self.subTest(step=step):
                 b = dict(buttons(render(STEP=str(step))))
@@ -35,28 +36,32 @@ class FirstSetupTest(unittest.TestCase):
                 self.assertEqual(b["No"], "_OC_FIRST_SETUP STEP=%d %s=0" % (step + 1, param))
                 self.assertIn("SET_PIN PIN=%s VALUE=1" % pin, render(STEP=str(step + 1), **{param: "1"}))
 
-    def test_pressure_advance_page(self):
-        self.assertIn("action:prompt_begin Pressure Advance Calibration", " ".join(render(STEP="1")))
+    def test_pressure_advance_page_removed(self):
+        lines = " ".join(render(STEP="1"))
+        self.assertNotIn("Pressure Advance", lines)
+        self.assertIn("Purging", lines)
+        self.assertEqual(dict(buttons(render(STEP="0")))["Let's get started!"],
+                         "_OC_FIRST_SETUP STEP=1")
 
     def test_offsets_page_leads_to_vfa(self):
-        self.assertEqual(dict(buttons(render(STEP="5")))["Next"], "_OC_FIRST_SETUP STEP=6")
+        self.assertEqual(dict(buttons(render(STEP="4")))["Next"], "_OC_FIRST_SETUP STEP=5")
 
     def test_vfa_page_recommends_recalibrating(self):
-        lines = render(STEP="6")
+        lines = render(STEP="5")
         text = " ".join(lines)
         self.assertIn("action:prompt_begin VFA compensation", text)
         self.assertIn("recommend recalibrating VFA", text)
-        self.assertEqual(dict(buttons(lines)), {"Next": "_OC_FIRST_SETUP STEP=7"})
+        self.assertEqual(dict(buttons(lines)), {"Next": "_OC_FIRST_SETUP STEP=6"})
         # Only a recommendation: nothing runs and setup isn't finished yet
         self.assertFalse(any("VFA_MOTORS" in line and "prompt" not in line for line in lines))
         self.assertNotIn("SAVE_VARIABLE VARIABLE=c5_first_setup_done VALUE=1", lines)
 
     def test_last_page_thanks_and_finishes(self):
-        lines = render(STEP="7")
+        lines = render(STEP="6")
         self.assertIn("SAVE_VARIABLE VARIABLE=c5_first_setup_done VALUE=1", lines)
         self.assertIn("Thank you for using OpenCreator", " ".join(lines))
-        self.assertEqual(dict(buttons(lines))["Finish"], "_OC_FIRST_SETUP STEP=8")
-        self.assertIn("action:prompt_end", " ".join(render(STEP="8")))
+        self.assertEqual(dict(buttons(lines))["Finish"], "_OC_FIRST_SETUP STEP=7")
+        self.assertIn("action:prompt_end", " ".join(render(STEP="7")))
 
 
 if __name__ == "__main__":

@@ -230,7 +230,8 @@ class PrintStartMaterialTests(unittest.TestCase):
             [line for line in out if line.startswith("C5_AUTO_NOZZLE_Z")],
             ["C5_AUTO_NOZZLE_Z T=0 HOTEND=220.0 BED=0.0 FIRST_LAYER_HEIGHT=0.2",
              "C5_AUTO_NOZZLE_Z T=0 HOTEND=220.0 BED=0.0 FIRST_LAYER_HEIGHT=0.2"])
-        self.assertEqual(out.count("C5_FLOW_CALIBRATION"), 1)
+        # Flow calibration is disabled; only the purge runs
+        self.assertEqual(out.count("C5_FLOW_CALIBRATION"), 0)
         self.assertEqual(out.count("C5_TOOL_PURGE"), 1)
 
     def test_shared_material_only_updates_selected_tools(self):
@@ -597,14 +598,11 @@ class PrintStartFreshFilamentTests(unittest.TestCase):
         self.assertIn('RESPOND MSG="T0: new filament, purging 120 mm"', prime)
         self.assertIn("C5_TOOL_PURGE LENGTH=120.0", prime)
 
-    def test_flow_check_runs_before_the_new_filament_purge(self):
+    def test_flow_pin_ignored_but_fresh_filament_still_purges(self):
+        # Flow calibration is disabled: the saved switch (even on) doesn't
+        # schedule C5_FLOW_CALIBRATION, but new filament still purges.
         prime = self.prime(self.printer(flow=1, marked=(1,)))
-        self.assertLess(
-            max(i for i, line in enumerate(prime)
-                if line == "C5_FLOW_CALIBRATION"),
-            prime.index("C5_TOOL_PURGE LENGTH=80.0"))
-        # T0 only runs the flow check
-        self.assertEqual(prime.count("C5_FLOW_CALIBRATION"), 2)
+        self.assertEqual(prime.count("C5_FLOW_CALIBRATION"), 0)
         self.assertEqual(
             [line for line in prime if line.startswith("C5_TOOL_PURGE")],
             ["C5_TOOL_PURGE LENGTH=80.0"])
