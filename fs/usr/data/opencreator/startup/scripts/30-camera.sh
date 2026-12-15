@@ -61,10 +61,13 @@ apply_controls() {
 
 # The same camera settings, given at start. The camera's own MJPEG goes out as is
 # (HW), and Allow-Origin keeps Fluidd's adaptive mode working across the port.
+# Slowdown captures at 1 fps while nobody has the stream open (snapshots still
+# answer, at most ~1 s old) and full rate again once someone does; TCP_NODELAY
+# sends each frame without waiting to batch it.
 run_ustreamer() {
   $NICE "$USTREAMER" --device=$DEVICE --format=MJPEG --encoder=HW \
     --resolution=1280x720 --desired-fps=30 --host=0.0.0.0 --port=8080 \
-    --allow-origin='*' --drop-same-frames=30 \
+    --allow-origin='*' --drop-same-frames=30 --slowdown --tcp-nodelay \
     --white-balance=4800 --saturation=100 --contrast=33 --hue=-20 \
     >$LOGS/ustreamer.log 2>&1
 }

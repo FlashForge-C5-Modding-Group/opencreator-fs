@@ -27,6 +27,11 @@ CATALOG_URL = ("https://raw.githubusercontent.com/FlashForge-C5-Modding-Group/op
                "main/fs/usr/data/opencreator/plugin-manager/catalog.json")
 MODELS = {"Creator5": "Creator 5", "Creator5Pro": "Creator 5 Pro"}
 MODES = {"soc": "SoC", "sbc": "SBC"}
+MEMINFO = "/proc/meminfo"
+# A 256 MB unit reports about 229,000 kB and a 512 MB one about 484,000 kB; anything under
+# 384 MB is treated as the 256 MB class, as the installer does
+MEMORY_256, MEMORY_512 = 256, 512
+MEMORY_SPLIT_MB = 384
 # executable while the printer is a tunnel bridge for an SBC (OpenCreator's tunnel mode),
 # which makes it an SBC install whose Klipper and Moonraker are on the SBC
 TUNNELED = "/usr/data/opencreator/tunneled/tunneled.sh"
@@ -271,8 +276,10 @@ def load_manifest(root):
 # ---- compatibility -------------------------------------------------------------
 
 def check_requires(req, what="requires"):
-    if not isinstance(req, dict) or not set(req) <= {"models", "modes"}:
-        raise PluginError("%s can have models and modes" % what)
+    if not isinstance(req, dict) or not set(req) <= {"models", "modes", "memory_mb"}:
+        raise PluginError("%s can have models, modes and memory_mb" % what)
+    if "memory_mb" in req and req["memory_mb"] not in (MEMORY_256, MEMORY_512):
+        raise PluginError("%s memory_mb must be %d or %d" % (what, MEMORY_256, MEMORY_512))
     for key, allowed in (("models", MODELS), ("modes", MODES)):
         vals = req.get(key, [])
         if not isinstance(vals, list) or (key in req and not vals) or not set(vals) <= set(allowed):
@@ -302,6 +309,18 @@ def printer_model(p):
     return "Creator5Pro" if "Creator 5 Pro" in text else "Creator5" if "Creator 5" in text else None
 
 
+def printer_memory_mb():
+    """256, 512 or None: the RAM class of the machine oc-plugin runs on."""
+    try:
+        with open(MEMINFO) as f:
+            found = re.search(r"^MemTotal:\s+(\d+) kB", f.read(), re.M)
+    except OSError:
+        return None
+    if not found:
+        return None
+    return MEMORY_256 if int(found.group(1)) / 1024 < MEMORY_SPLIT_MB else MEMORY_512
+
+
 def compat_problems(p, req, warn=True):
     """Why a plugin with these requires can't run here; an unknown model only warns."""
     out = []
@@ -317,11 +336,27 @@ def compat_problems(p, req, warn=True):
     modes = req.get("modes")
     if modes and p.mode not in modes:
         out.append("made for %s installs, not %s" % (" or ".join(MODES[x] for x in modes), MODES[p.mode]))
+    needs = req.get("memory_mb")
+    if needs:
+        here = printer_memory_mb()
+        if here is None:
+            if warn:
+                print("warning: couldn't read the printer's memory; needs a %d MB printer" % needs)
+        elif here < needs:
+            out.append("needs a %d MB printer, this one has %d MB" % (needs, here))
     return out
 
 
 def runs_on(req):
     return req.get("modes") or ["soc", "sbc"]
+
+
+def runs_on_text(req):
+    """SoC, SBC, and when the plugin asks for more RAM, which printers that means."""
+    text = ", ".join(MODES[x] for x in runs_on(req))
+    if req.get("memory_mb") == MEMORY_512:
+        text += " on 512 MB printers only"
+    return text
 
 
 # ---- tunneled: finding the SBC's Moonraker ----------------------------------------
@@ -694,7 +729,7 @@ def market_summaries(p):
             lines.append("By %s" % e["author"])
         if e.get("description"):
             lines.append(e["description"])
-        lines.append("Runs on: %s" % ", ".join(MODES[x] for x in runs_on(e["requires"])))
+        lines.append("Runs on: %s" % runs_on_text(e["requires"]))
         if e.get("note"):
             lines.append(e["note"])
         lines.append(e["url"])
@@ -1315,7 +1350,7 @@ def cmd_search(p, a):
             status = ("installed" if e["id"] in have else
                       "incompatible: " + "; ".join(problems) if problems else "")
             print("%-*s %-32s %s" % (w, e["id"], e.get("name", e["id"]), status))
-            print("%-*s runs on: %s" % (w, "", ", ".join(MODES[x] for x in runs_on(e["requires"]))))
+            print("%-*s runs on: %s" % (w, "", runs_on_text(e["requires"])))
             for key in ("description", "url", "note"):
                 if e.get(key):
                     print("%-*s %s" % (w, "", e[key]))

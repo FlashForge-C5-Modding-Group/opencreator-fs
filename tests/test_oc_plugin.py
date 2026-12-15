@@ -253,6 +253,33 @@ class PluginTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"OC_INSTALL_MODE": "soc"}):
             self.assertEqual(self.run_cli("install", str(self.src), "--no-restart"), 0)
 
+    def meminfo(self, kb):
+        path = self.tmp / "meminfo"
+        write(path, "MemTotal:       %d kB\nMemFree:         100000 kB\n" % kb)
+        return mock.patch.object(oc, "MEMINFO", str(path))
+
+    def test_requires_refuses_a_256_mb_printer_unless_forced(self):
+        # 229,000 kB is the 256 MB unit, 484,000 kB the 512 MB one
+        self.set_requires(self.src, {"memory_mb": 512})
+        with self.meminfo(229000):
+            self.assertEqual(self.run_cli("install", str(self.src), "--no-restart"), 1)
+            self.assertFalse((self.tmp / "plugins" / "hello").exists())
+            self.assertEqual(self.run_cli("install", str(self.src), "--no-restart", "--force"), 0)
+            self.run_cli("remove", "hello", "--no-restart")
+        with self.meminfo(484000):
+            self.assertEqual(self.run_cli("install", str(self.src), "--no-restart"), 0)
+
+    def test_requires_accepts_a_256_mb_plugin_anywhere(self):
+        self.set_requires(self.src, {"memory_mb": 256})
+        with self.meminfo(229000):
+            self.assertEqual(self.run_cli("install", str(self.src), "--no-restart"), 0)
+
+    def test_memory_requirement_must_be_256_or_512(self):
+        for bad in (128, "512", 0):
+            self.set_requires(self.src, {"memory_mb": bad})
+            with self.assertRaisesRegex(oc.PluginError, "memory_mb"):
+                oc.load_manifest(str(self.src))
+
     def test_model_comes_from_printer_model_cfg(self):
         p = oc.Paths()
         for text, model in (("# Written at boot: Creator 5 Pro\n[include printer.pro.cfg]\n", "Creator5Pro"),

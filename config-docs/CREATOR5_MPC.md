@@ -5,13 +5,12 @@ MPC replaces hotend PID on Kalico only. It needs both the MPC overlay and
 
 ## Enable and calibrate
 
-1. Copy `kalico/printer.kalico_mpc.cfg` next to `printer.cfg` (Kalico only).
-   It enables `control: mpc` on all four hotends with `heater_power: 50`.
-   Enable `[include printer.mpc.cfg]` and `[include printer.kalico_mpc*.cfg]`
-   if commented out. Keep the macros after `AFC/AFC.cfg` so they wrap AFC's
-   `M109`; the native layout already enables these includes.
-2. Remove each extruder's `control = pid` from the `SAVE_CONFIG` block:
-   saved values override includes. The saved PID coefficients can stay.
+1. `printer.mpc.cfg` enables `control: mpc` on all four hotends with
+   `heater_power: 50`; `printer.cfg` already includes it. Stock Klipper
+   rejects these options, so only use these configs on Kalico.
+2. Nothing to remove in `SAVE_CONFIG`: the include's `control: mpc` wins over a
+   saved `control = pid`, because Klipper ignores saved fields that the config
+   files also set. The saved PID coefficients stay in the file, unused.
 3. Restart and run `C5_MPC_CALIBRATE` (all tools) or
    `C5_MPC_CALIBRATE TOOL=n` (`n` = 0–3). It picks up each requested tool,
    calibrates over the bucket, then docks and runs `SAVE_CONFIG` once.
@@ -19,8 +18,8 @@ MPC replaces hotend PID on Kalico only. It needs both the MPC overlay and
    `SAVE=0` skips saving; run `SAVE_CONFIG` yourself to persist the results.
 
 Calibration refuses stock Klipper or heaters still using PID. To return to
-PID, remove the overlay, restore `control = pid` for each extruder, restart
-and run `C5_PID_CALIBRATE`.
+PID, change the `[extruder]` blocks at the end of `printer.mpc.cfg` back to
+`control: pid`, restart and run `C5_PID_CALIBRATE`.
 
 ## Filament material from Orca
 
