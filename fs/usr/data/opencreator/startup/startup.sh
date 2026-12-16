@@ -16,31 +16,15 @@ if [ ! -d "$TARGET_DIR" ]; then
     exit 1
 fi
 
-# Active Klipper/Moonraker/AFC logs go to tmpfs: /usr/data is mounted with
-# sync, so every log line written there waits for the eMMC. 256 MB printers
-# can't spare the RAM (only ~76-115 MB free), so they keep logs on eMMC.
+# Undo a brief tmpfs-log layout if an earlier update left it: restore the
+# saved eMMC directory (or create one) so all logs live in one place again.
 LOG_DIR=/usr/data/opencreator/klipper/logs
-RAM_LOG_DIR=/tmp/opencreator-logs
-mem_kb=$(awk '/^MemTotal:/ { print $2; exit }' /proc/meminfo 2>/dev/null || echo 0)
-if [ "${mem_kb:-0}" -lt 393216 ]; then
-    if [ -L "$LOG_DIR" ]; then
-        rm -f "$LOG_DIR"
-        mkdir -p "$LOG_DIR"
-    fi
-else
-    mkdir -p "$RAM_LOG_DIR"
-    if [ -L "$LOG_DIR" ]; then
-        if [ "$(readlink "$LOG_DIR")" != "$RAM_LOG_DIR" ]; then
-            rm -f "$LOG_DIR"
-            ln -s "$RAM_LOG_DIR" "$LOG_DIR"
-        fi
-    elif [ -e "$LOG_DIR" ]; then
-        archive="${LOG_DIR}.emmc"
-        [ -e "$archive" ] && archive="${LOG_DIR}.emmc.$(date +%s)"
-        mv "$LOG_DIR" "$archive"
-        ln -s "$RAM_LOG_DIR" "$LOG_DIR"
+if [ -L "$LOG_DIR" ]; then
+    rm -f "$LOG_DIR"
+    if [ -d "${LOG_DIR}.emmc" ]; then
+        mv "${LOG_DIR}.emmc" "$LOG_DIR"
     else
-        ln -s "$RAM_LOG_DIR" "$LOG_DIR"
+        mkdir -p "$LOG_DIR"
     fi
 fi
 
