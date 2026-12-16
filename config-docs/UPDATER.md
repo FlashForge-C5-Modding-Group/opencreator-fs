@@ -68,9 +68,13 @@ flash restarts Klipper, which would stop a command Klipper started.
   merging, as with an urgent update: the live file is replaced (its `SAVE_CONFIG`
   block kept) and your copy is saved as `<file>.mine`. Only commits in the unapplied
   history work, already-applied commits are ignored, and a commit needs its parent
-  in the checkout. The same runs from a shell as
-  `opencreator_updater.py soc --once --force-commit <commit>` (repeatable), or
-  `sh /usr/data/opencreator/startup/commands/oc-update <commit>...` to leave a
+  in the checkout.
+- `OC_UPDATE FORCE=all` (also `FORCE=defaults`) replaces every live config file with
+  its template, even when the template hasn't changed since the last update. Each
+  file's `SAVE_CONFIG` block is kept, and the old file is saved as `<file>.mine`.
+  The same runs from a shell as
+  `opencreator_updater.py soc --once --force-commit <commit|all>` (repeatable), or
+  `sh /usr/data/opencreator/startup/commands/oc-update <commit|all>...` to leave a
   request without running Moonraker's updater directly.
 - `soc --once` (below) ignores the mode: running it by hand is asking for it.
 

@@ -128,6 +128,28 @@ class UpdaterTest(unittest.TestCase):
         self.assertEqual(self.base("p"), V2)
         self.assertEqual(self.base("q"), V2)
 
+    def test_force_all_overwrites_even_unchanged_templates(self):
+        self.commit(p=V1, q=V1)
+        self.run_merge(); self.updater().record_success([])
+        self.live("p").write_bytes(V1.replace(b"x: 1", b"x: 9") + SAVE)
+        self.live("q").write_bytes(V1.replace(b"x: 1", b"x: 9"))
+        u = self.updater()
+        try:
+            self.assertEqual(u.force_files(["all"]), {"*"})
+            self.assertEqual(u.force_files(["defaults"]), {"*"})
+            self.assertEqual(u.merge_configs(self.repo / REL, force_files={"*"}),
+                             (True, []))
+        finally:
+            u.cleanup()
+        self.assertEqual(self.live("p").read_bytes(), V1 + b"\n" + SAVE)
+        self.assertEqual((self.config / "p.cfg.mine").read_bytes(),
+                         V1.replace(b"x: 1", b"x: 9") + SAVE)
+        self.assertEqual(self.live("q").read_bytes(), V1)
+        self.assertEqual((self.config / "q.cfg.mine").read_bytes(),
+                         V1.replace(b"x: 1", b"x: 9"))
+        self.assertEqual(self.base("p"), V1)
+        self.assertEqual(self.base("q"), V1)
+
     def test_force_files_validates_commits_history_and_applied(self):
         self.commit(p=V1)
         root = self.head()
@@ -956,6 +978,18 @@ class UpdateModeTest(unittest.TestCase):
         self.assertEqual((self.config / "p.cfg").read_bytes(), V2 + b"\n" + SAVE)
         self.assertEqual((self.config / "p.cfg.mine").read_bytes(), edited)
         self.assertIn("FORCE update", self.log())
+        self.assertTrue(any("OC_UPDATE: done" in c for c in self.console))
+
+    def test_request_force_all_resets_config_and_keeps_calibration(self):
+        self.set_mode("mode: manual\n")
+        edited = V1.replace(b"x: 1", b"x: 9") + SAVE
+        (self.config / "p.cfg").write_bytes(edited)
+        self.s.request_file.write_text("1\nall\n")       # template V1 is unchanged
+        self.s.tick()
+        self.assertEqual(self.passes, [1])
+        self.assertEqual((self.config / "p.cfg").read_bytes(), V1 + b"\n" + SAVE)
+        self.assertEqual((self.config / "p.cfg.mine").read_bytes(), edited)
+        self.assertIn("forced overwrite for configs: all defaults", self.log())
         self.assertTrue(any("OC_UPDATE: done" in c for c in self.console))
 
     def test_request_bad_force_commit_is_refused_before_applying(self):
