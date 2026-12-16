@@ -63,6 +63,15 @@ flash restarts Klipper, which would stop a command Klipper started.
   network is tried again at once, without waiting out its backoff.
 - The result is reported in the console: done, or finished with problems (see
   the log).
+- `OC_UPDATE FORCE=<commit>[,<commit>...]` (also `COMMITS=...`) forces the config
+  files changed by those unapplied checkout commits to take the template instead of
+  merging, as with an urgent update: the live file is replaced (its `SAVE_CONFIG`
+  block kept) and your copy is saved as `<file>.mine`. Only commits in the unapplied
+  history work, already-applied commits are ignored, and a commit needs its parent
+  in the checkout. The same runs from a shell as
+  `opencreator_updater.py soc --once --force-commit <commit>` (repeatable), or
+  `sh /usr/data/opencreator/startup/commands/oc-update <commit>...` to leave a
+  request without running Moonraker's updater directly.
 - `soc --once` (below) ignores the mode: running it by hand is asking for it.
 
 ## How a config is merged

@@ -9,5 +9,14 @@ if ! grep -qE 'opencreator_updater\.py|99-opencreator-updater\.sh' /proc/[0-9]*/
     echo "The OpenCreator updater isn't running; reboot the printer and try again."
     exit 1
 fi
-date '+%s' > "$REQUEST" || exit 1
-echo "Update requested; the updater starts within a few seconds."
+{
+    date '+%s'
+    for commit in "$@"; do
+        printf '%s\n' "$commit"
+    done
+} > "$REQUEST" || exit 1
+if [ "$#" -gt 0 ]; then
+    echo "Update requested with forced overwrite for: $*"
+else
+    echo "Update requested; the updater starts within a few seconds."
+fi
