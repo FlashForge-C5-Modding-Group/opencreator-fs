@@ -16,6 +16,26 @@ if [ ! -d "$TARGET_DIR" ]; then
     exit 1
 fi
 
+# Active Klipper/Moonraker/AFC logs go to tmpfs: /usr/data is mounted with
+# sync, so every log line written there waits for the eMMC. Existing logs
+# are moved aside once; the tmpfs logs do not survive a reboot.
+LOG_DIR=/usr/data/opencreator/klipper/logs
+RAM_LOG_DIR=/tmp/opencreator-logs
+mkdir -p "$RAM_LOG_DIR"
+if [ -L "$LOG_DIR" ]; then
+    if [ "$(readlink "$LOG_DIR")" != "$RAM_LOG_DIR" ]; then
+        rm -f "$LOG_DIR"
+        ln -s "$RAM_LOG_DIR" "$LOG_DIR"
+    fi
+elif [ -e "$LOG_DIR" ]; then
+    archive="${LOG_DIR}.emmc"
+    [ -e "$archive" ] && archive="${LOG_DIR}.emmc.$(date +%s)"
+    mv "$LOG_DIR" "$archive"
+    ln -s "$RAM_LOG_DIR" "$LOG_DIR"
+else
+    ln -s "$RAM_LOG_DIR" "$LOG_DIR"
+fi
+
 # MCU firmware the installer left for this power-on, before anything wakes the boards
 PENDING=/usr/data/opencreator/mcu-flash-pending/flash.sh
 if [ -f "$PENDING" ]; then
