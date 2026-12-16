@@ -16,6 +16,18 @@ if [ ! -d "$TARGET_DIR" ]; then
     exit 1
 fi
 
+# Undo a brief tmpfs-log layout if an earlier update left it: restore the
+# saved eMMC directory (or create one) so all logs live in one place again.
+LOG_DIR=/usr/data/opencreator/klipper/logs
+if [ -L "$LOG_DIR" ]; then
+    rm -f "$LOG_DIR"
+    if [ -d "${LOG_DIR}.emmc" ]; then
+        mv "${LOG_DIR}.emmc" "$LOG_DIR"
+    else
+        mkdir -p "$LOG_DIR"
+    fi
+fi
+
 # MCU firmware the installer left for this power-on, before anything wakes the boards
 PENDING=/usr/data/opencreator/mcu-flash-pending/flash.sh
 if [ -f "$PENDING" ]; then

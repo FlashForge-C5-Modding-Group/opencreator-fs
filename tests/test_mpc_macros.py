@@ -351,6 +351,64 @@ class PrintStartPurgeLineTests(unittest.TestCase):
         self.assertEqual(self.lines(purge=1., purge_line=None), 1)
         self.assertEqual(self.lines(purge=0., purge_line=None), 0)
 
+    def tool_lines(self, purge_line, purge_line_all, params=None):
+        printer = {
+            "output_pin flow_calibration": {"value": 0.},
+            "output_pin purge": {"value": 0.},
+            "output_pin bed_leveling": {"value": 0.},
+            "output_pin purge_line": {"value": purge_line},
+            "output_pin purge_line_all_tools": {"value": purge_line_all},
+            "bed_mesh": {"profiles": {}},
+            "creator5_toolchanger": {"build_plate_detected": True},
+            "gcode_macro _KAMP_Settings": {"purge_margin": 10.,
+                                           "purge_tool_spacing": 8.},
+            "exclude_object": {"objects": [
+                {"polygon": [[100., 100.], [150., 150.]]}]},
+            "toolhead": {"axis_minimum": {"x": 0., "y": 0.},
+                         "axis_maximum": {"x": 300., "y": 300.}},
+        }
+        for index in range(4):
+            printer["filament_switch_sensor extruder%d_tool_start" % index] = {
+                "filament_detected": True}
+        start = {"TOOL": "0", "HOTEND": "220", "PURGE": "0",
+                 "USED_TOOLS": "0,3"}
+        start.update(params or {})
+        active, calls = None, []
+        for line in steps(render_print_start(printer, start)):
+            if line.startswith("AFC_SELECT_TOOL TOOL="):
+                active = line.split("=", 1)[1]
+            elif line.startswith("LINE_PURGE"):
+                calls.append((active, line))
+        return calls
+
+    def test_every_tool_switch_works_without_purge_line(self):
+        self.assertEqual(self.tool_lines(0., 1.), [
+            ("extruder3", "LINE_PURGE MARGIN=18.0"),
+            ("extruder", "LINE_PURGE"),
+        ])
+
+    def test_both_purge_line_switches_draw_each_tool_once(self):
+        # Three used tools, including the print tool and a duplicate in TOOLS.
+        calls = self.tool_lines(1., 1., {"TOOLS": "0,3", "USED_TOOLS": "0,3,1"})
+        self.assertEqual(calls, [
+            ("extruder3", "LINE_PURGE MARGIN=26.0"),
+            ("extruder1", "LINE_PURGE MARGIN=18.0"),
+            ("extruder", "LINE_PURGE"),
+        ])
+
+    def test_purge_line_alone_draws_only_the_print_tool_once(self):
+        self.assertEqual(self.tool_lines(1., 0.), [("extruder", "LINE_PURGE")])
+
+    def test_all_tools_param_overrides_switches(self):
+        self.assertEqual(self.tool_lines(1., 0., {"PURGE_LINE": "0",
+                                                  "PURGE_LINE_ALL_TOOLS": "1"}), [
+            ("extruder3", "LINE_PURGE MARGIN=18.0"),
+            ("extruder", "LINE_PURGE"),
+        ])
+        self.assertEqual(self.tool_lines(1., 1., {"PURGE_LINE_ALL_TOOLS": "0"}),
+                         [("extruder", "LINE_PURGE")])
+        self.assertEqual(self.tool_lines(0., 0., {"PURGE_LINE_ALL_TOOLS": "0"}), [])
+
 
 class PrintStartPreheatTests(unittest.TestCase):
 

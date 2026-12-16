@@ -50,10 +50,10 @@ class UpdaterTest(unittest.TestCase):
     def updater(self, repo=None, **kw):
         return up.Updater(self.config, repo or self.repo, REL, log_path=self.tmp / "log", **kw)
 
-    def run_merge(self, u=None):
+    def run_merge(self, u=None, **kw):
         u = u or self.updater()
         try:
-            return u.merge_configs((u.repo / REL) if u.repo == self.repo else self.repo / REL)
+            return u.merge_configs((u.repo / REL) if u.repo == self.repo else self.repo / REL, **kw)
         finally:
             u.cleanup()
 
@@ -103,6 +103,69 @@ class UpdaterTest(unittest.TestCase):
         self.assertEqual(self.live().read_bytes(), edited)
         self.assertEqual(self.base(), V1)
         self.assertIn(b"<<<<<<< current", (self.config / "p.cfg.conflict").read_bytes())
+
+    def test_force_commit_overwrites_only_files_changed_by_it(self):
+        self.commit(p=V1, q=V1)
+        self.run_merge(); self.updater().record_success([])
+        self.live("p").write_bytes(V1.replace(b"x: 1", b"x: 9") + SAVE)
+        self.live("q").write_bytes(V1.replace(b"x: 1", b"x: 9"))
+        self.commit(p=V2)
+        forced = self.head()
+        self.commit(q=V2)
+        u = self.updater()
+        try:
+            files = u.force_files([forced])
+            self.assertEqual(files, {"p.cfg"})
+            self.assertEqual(u.merge_configs(self.repo / REL, force_files=files), (True, []))
+        finally:
+            u.cleanup()
+        self.assertEqual(self.live("p").read_bytes(), V2 + b"\n" + SAVE)
+        self.assertEqual((self.config / "p.cfg.mine").read_bytes(),
+                         V1.replace(b"x: 1", b"x: 9") + SAVE)
+        self.assertEqual(self.live("q").read_bytes(), V2.replace(b"x: 1", b"x: 9"))
+        self.assertFalse((self.config / "q.cfg.mine").exists())
+        self.assertEqual((self.config / "q.cfg").read_bytes(), V2.replace(b"x: 1", b"x: 9"))
+        self.assertEqual(self.base("p"), V2)
+        self.assertEqual(self.base("q"), V2)
+
+    def test_force_all_overwrites_even_unchanged_templates(self):
+        self.commit(p=V1, q=V1)
+        self.run_merge(); self.updater().record_success([])
+        self.live("p").write_bytes(V1.replace(b"x: 1", b"x: 9") + SAVE)
+        self.live("q").write_bytes(V1.replace(b"x: 1", b"x: 9"))
+        u = self.updater()
+        try:
+            self.assertEqual(u.force_files(["all"]), {"*"})
+            self.assertEqual(u.force_files(["defaults"]), {"*"})
+            self.assertEqual(u.merge_configs(self.repo / REL, force_files={"*"}),
+                             (True, []))
+        finally:
+            u.cleanup()
+        self.assertEqual(self.live("p").read_bytes(), V1 + b"\n" + SAVE)
+        self.assertEqual((self.config / "p.cfg.mine").read_bytes(),
+                         V1.replace(b"x: 1", b"x: 9") + SAVE)
+        self.assertEqual(self.live("q").read_bytes(), V1)
+        self.assertEqual((self.config / "q.cfg.mine").read_bytes(),
+                         V1.replace(b"x: 1", b"x: 9"))
+        self.assertEqual(self.base("p"), V1)
+        self.assertEqual(self.base("q"), V1)
+
+    def test_force_files_validates_commits_history_and_applied(self):
+        self.commit(p=V1)
+        root = self.head()
+        u = self.updater()
+        try:
+            with self.assertRaises(up.UpdateError):
+                u.force_files(["not-a-hash"])
+            with self.assertRaises(up.UpdateError):
+                u.force_files(["deadbeef"])
+            with self.assertRaises(up.UpdateError):
+                u.force_files([root])                       # no parent in this checkout
+            u.record_success([], root)
+            self.assertEqual(u.force_files([root]), set())   # already applied
+        finally:
+            u.cleanup()
+        self.assertIn("already applied", (self.tmp / "log").read_text())
 
     def test_urgent_conflict_takes_update_keeps_calibration_and_copy(self):
         self.commit(p=V1)
@@ -827,7 +890,7 @@ class UpdateModeTest(unittest.TestCase):
         self.s.api = lambda path, method="GET", body=None, timeout=10: \
             self.console.append(body["script"]) if body else None
         real = self.s.update_pass
-        self.s.update_pass = lambda: (self.passes.append(1), real())[1]
+        self.s.update_pass = lambda *a, **k: (self.passes.append(1), real(*a, **k))[1]
         self.s.sync_kalico = lambda: None
         self.s.sync_mcu = lambda: None
         self.s.restart_klipper = lambda conflicts: None
@@ -901,6 +964,42 @@ class UpdateModeTest(unittest.TestCase):
         self.assertEqual(self.passes, [])
         self.assertFalse(self.s.request_file.exists())      # not left to fire mid-print later
         self.assertTrue(any("not while printing" in c and "TYPE=error" in c for c in self.console))
+
+    def test_request_force_commit_overwrites_changed_file(self):
+        self.set_mode("mode: manual\n")
+        edited = V1.replace(b"x: 1", b"x: 9") + SAVE
+        (self.config / "p.cfg").write_bytes(edited)
+        self.commit(V2)
+        sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(self.repo), check=True,
+                             stdout=subprocess.PIPE, text=True).stdout.strip()
+        self.s.request_file.write_text("1\n%s\n" % sha)
+        self.s.tick()
+        self.assertEqual(self.passes, [1])
+        self.assertEqual((self.config / "p.cfg").read_bytes(), V2 + b"\n" + SAVE)
+        self.assertEqual((self.config / "p.cfg.mine").read_bytes(), edited)
+        self.assertIn("FORCE update", self.log())
+        self.assertTrue(any("OC_UPDATE: done" in c for c in self.console))
+
+    def test_request_force_all_resets_config_and_keeps_calibration(self):
+        self.set_mode("mode: manual\n")
+        edited = V1.replace(b"x: 1", b"x: 9") + SAVE
+        (self.config / "p.cfg").write_bytes(edited)
+        self.s.request_file.write_text("1\nall\n")       # template V1 is unchanged
+        self.s.tick()
+        self.assertEqual(self.passes, [1])
+        self.assertEqual((self.config / "p.cfg").read_bytes(), V1 + b"\n" + SAVE)
+        self.assertEqual((self.config / "p.cfg.mine").read_bytes(), edited)
+        self.assertIn("forced overwrite for configs: all defaults", self.log())
+        self.assertTrue(any("OC_UPDATE: done" in c for c in self.console))
+
+    def test_request_bad_force_commit_is_refused_before_applying(self):
+        self.set_mode("mode: manual\n")
+        self.commit(V2)
+        self.s.request_file.write_text("1\nnot-a-hash\n")
+        self.s.tick()
+        self.assertEqual(self.passes, [])
+        self.assertFalse((self.config / "p.cfg").exists())
+        self.assertTrue(any("invalid commit hash" in c and "TYPE=error" in c for c in self.console))
 
     def test_request_refused_when_off(self):
         self.set_mode("mode: off\n")
