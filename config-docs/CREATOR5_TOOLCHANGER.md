@@ -461,6 +461,10 @@ skipped entirely, except for a tool with new filament that wasn't loaded
 `C5_MISC_PURGE_LINE_ALL_TOOLS_ON`/`_OFF`, or `PURGE_LINE_ALL_TOOLS=1` per job)
 gives every tool in `TOOLS` and `USED_TOOLS` its own purge line after the mesh,
 each `purge_tool_spacing` (`KAMP_Settings.cfg`) further out, at its `HOTENDn`.
+It works on its own: `PURGE_LINE_ALL_TOOLS=1` draws every used tool's line even
+with `PURGE_LINE=0`. The print tool's line is drawn once, last; the other tools'
+lines are drawn once each before it, so enabling both switches does not repeat
+the print tool's line.
 The automatic virtual-SD start passes `HOTENDn` for the other used tools from
 Orca's `; nozzle_temperature_initial_layer`. Flow calibration remains independent and still extrudes its
 measurement strokes when enabled. Explicit manual `C5_TOOL_PURGE` and
@@ -486,8 +490,8 @@ the tool IDs in `TOOLS` (or just `TOOL` when `TOOLS` is omitted) and in
 `USED_TOOLS`, optionally checking each selected tool's flow over the bucket,
 and docks each straight after its purge. It then probes a fresh bed mesh if leveling is
 enabled (otherwise loads a saved `default` mesh if present), probes the bed
-center, picks the head back up, prints a purge line (when **purge_line** is
-on), and enters the file.
+center, picks the head back up, prints a purge line (when **purge_line** or
+**purge_line_all_tools** is on), and enters the file.
 
 On a Creator 5 Pro (a printer with `[heater_generic chamber_heater]`), the
 chamber heater is switched on together with the bed when `C5_PRINT_START` gets
