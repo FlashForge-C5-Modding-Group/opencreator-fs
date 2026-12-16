@@ -192,6 +192,15 @@
       "description": "Independent power management for smart plugs and devices, with printer-event automation, temperature thresholds, safety protections and energy tracking.",
       "url": "https://github.com/pappicio/opencreator_power_manager.git",
       "note": "Supports direct device control and multiple integrations. Each device has independent automation, triggers, ON/OFF actions and safety settings."
+    },
+    {
+      "id": "oc-cfg-sync",
+      "name": "OpenCreator Config Sync",
+      "official": false,
+      "author": "pappicio",
+      "description": "Web compare (port 8791) of the SBC's Klipper config with the latest SoC config from opencreator-fs, by file, section and macro: tunnel-aware rules, line-by-line copy SoC to SBC, editing, warnings and backups.",
+      "url": "https://github.com/pappicio/oc-cfg-sync.git",
+      "note": "Install on the Creator 5 (SoC or tunneled). Open http://<printer>:8791 and press Check diff. Nothing is written to the SBC without confirmation; every write is backed up in config/oc-cfg-sync-backup on the SBC."
     }
   ]
 }
