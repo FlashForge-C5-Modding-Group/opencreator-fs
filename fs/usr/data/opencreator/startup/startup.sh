@@ -35,10 +35,11 @@ if [ -f "$PENDING" ]; then
     sh "$PENDING" > /tmp/mcu-flash-pending.log 2>&1 || true
 fi
 
+
 # Local time for every service and log (timezone: yours, timezone.auto: 04-timezone.sh).
-# A zone name (Europe/Rome) is turned into its TZ string with timezones.txt, as 41-helixscreen.sh does.
+# A zone name (Europe/Rome) goes through timezones.txt; a POSIX string (has a comma, or no /) is used as is.
 TZ=$(cat /usr/data/opencreator/timezone 2>/dev/null || cat /usr/data/opencreator/timezone.auto 2>/dev/null || true)
-case $TZ in */*) TZ=$(awk -v z="$TZ" '$1 == z { print $2; exit }' /usr/data/opencreator/startup/timezones.txt 2>/dev/null || true) ;; esac
+case $TZ in *,*) ;; */*) TZ=$(awk -v z="$TZ" '$1 == z { print $2; exit }' /usr/data/opencreator/startup/timezones.txt 2>/dev/null || true) ;; esac
 if [ -n "$TZ" ]; then
     export TZ
     log_launcher "Timezone: $TZ"
