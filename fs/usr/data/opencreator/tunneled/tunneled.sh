@@ -25,6 +25,7 @@ sh "$SCRIPTS/09-emmc-clock.sh" > /tmp/09-emmc-clock.sh.log 2>&1 &
 sh "$SCRIPTS/30-camera.sh" &
 sh "$SCRIPTS/40-grumpyscreen.sh" &
 sh "$SCRIPTS/41-helixscreen.sh" &
+sh "$SCRIPTS/42-c5screen.sh" &
 # Plugins made for tunneled printers (their startup items only)
 PLUGINS=/usr/data/opencreator/plugin-manager/oc-plugin
 if [ -f "$PLUGINS" ]; then
