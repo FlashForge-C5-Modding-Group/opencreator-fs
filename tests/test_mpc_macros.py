@@ -410,6 +410,41 @@ class PrintStartPurgeLineTests(unittest.TestCase):
         self.assertEqual(self.tool_lines(0., 0., {"PURGE_LINE_ALL_TOOLS": "0"}), [])
 
 
+class PrintStartBedSoakTests(unittest.TestCase):
+
+    def test_heated_bed_soaks_before_any_mesh_path(self):
+        for level, profiles, mesh_command in (
+            (1, {}, "BED_MESH_CALIBRATE ADAPTIVE=1"),
+            (0, {"default": {}}, "BED_MESH_PROFILE LOAD=default"),
+            (0, {}, None),
+        ):
+            with self.subTest(level=level, profiles=profiles):
+                out = self.commands(bed=60, level=level, profiles=profiles)
+                soak = out.index("C5_BED_SOAK")
+                self.assertEqual(out.count("C5_BED_SOAK"), 1)
+                self.assertLess(out.index(
+                    "TEMPERATURE_WAIT SENSOR=heater_bed MINIMUM=60.0"), soak)
+                self.assertLess(soak, out.index(mesh_command or "SMART_PARK"))
+
+    def test_unheated_bed_skips_soak(self):
+        out = self.commands(bed=0, level=1, profiles={})
+        self.assertNotIn("C5_BED_SOAK", out)
+        self.assertIn("BED_MESH_CALIBRATE ADAPTIVE=1", out)
+
+    def commands(self, bed, level, profiles):
+        printer = {
+            "output_pin flow_calibration": {"value": 0.},
+            "output_pin purge": {"value": 0.},
+            "output_pin bed_leveling": {"value": level},
+            "bed_mesh": {"profiles": profiles},
+            "creator5_toolchanger": {"build_plate_detected": True},
+            "filament_switch_sensor extruder1_tool_start": {
+                "filament_detected": True},
+        }
+        return render_print_start(printer, {
+            "TOOL": "1", "HOTEND": "220", "BED": str(bed)})
+
+
 class PrintStartPreheatTests(unittest.TestCase):
 
     def test_preheats_before_homing_and_waits_before_meshing(self):
