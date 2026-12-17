@@ -99,10 +99,11 @@ pauses the print with `E0163 ... clog detected`. With it off, the wheel is
 ignored; running out of filament is still handled by the filament switch and
 AFC either way.
 
-**Bed heat soak.** With it on, print start waits at bed temperature for
-`bed_soak_minutes` (in `printer.creator5.cfg`) right before a fresh bed mesh,
-so the mesh is taken after the plate has finished warping. It only runs when
-the print makes a new mesh and the bed is heated.
+**Bed heat soak.** With it on, print start waits for the bed to reach its
+target, then soaks for `bed_soak_minutes` (configured in `printer.creator5.cfg`,
+2 minutes by default). This applies whether the print probes a fresh mesh,
+loads the saved `default` mesh, or runs without a mesh. Soak is skipped if the
+bed is unheated or the target is below `bed_soak_min_temp` (45 °C by default).
 
 **Bed mesh docks the tool first.** The probe is on the carriage, so
 `BED_MESH_CALIBRATE` (wrapped in `printer.mesh.cfg`; Klipper's own command is
