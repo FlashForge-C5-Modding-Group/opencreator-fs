@@ -445,7 +445,7 @@ and runtime G-code offsets. Partial Z results are not kept if XY probing fails.
 
 Fluidd's Fans & Outputs panel shows the virtual output pins **flow_calibration**,
 **purge**, **purge_line**, **bed_leveling**, **bed_soak**, **clog_detection**,
-**lower_bed_on_end**, **park_carriage_on_end**, **purge_wipe** (see Purge wipe),
+**lower_bed_on_end**, **dock_on_cancel**, **park_carriage_on_end**, **purge_wipe** (see Purge wipe),
 **quiet_mode**,
 **startup_tune**, and
 **print_start_tune** controls as on/off switches (plus **chamber_heat_fan_full** on the Pro,
@@ -475,8 +475,12 @@ but no longer clutter the macro buttons. `printer.misc.cfg` still provides
 `C5_MISC_BED_LEVEL_ON`/`C5_MISC_BED_LEVEL_OFF`, and `C5_MISC` reports both
 states. Fans & Outputs also shows **lower_bed_on_end**, which defaults off. Toggle it
 with `SET_PIN PIN=lower_bed_on_end VALUE=1` (or `VALUE=0`).
-Its startup default and travel speed are `lower_bed_on_end_default` and
-`lower_bed_speed` in `printer.creator5.cfg`. **park_carriage_on_end** (default off,
+Its startup default and travel speed are `lower_bed_on_end_default` and `lower_bed_speed` in `printer.creator5.cfg`. **dock_on_cancel** (default on,
+`C5_MISC_DOCK_ON_CANCEL_ON`/`_OFF`) controls docking when cancelling an active
+print. Off makes `CANCEL_PRINT` call `C5_PRINT_STOP DOCK=0`, which leaves the
+attached tool on the head and skips carriage parking; heaters and fans still
+turn off, and a normal print end uses the default `DOCK=1` so it still docks.
+**park_carriage_on_end** (default off,
 `C5_MISC_PARK_CARRIAGE_ON_END_ON`/`_OFF`) runs `C5_PARK_CARRIAGE` after the print-end dock: the
 empty carriage moves inboard of the docks, then to `park_x`/`park_y` (back left,
 X5 Y250 by default). It is skipped unless X, Y and Z are homed, and never runs
