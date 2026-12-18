@@ -815,7 +815,7 @@ flush on its clip. The pad is already set: start at step 4.
 | `C5_PURGE_WIPE SHAPE= DIAMETER= LOOPS=` | Sets and saves the shape (`STROKES` or `CIRCLE`), the circle's diameter (mm, 0.5 to 13, at most the pad's width) and its loops (1 to 200). Any one alone works. |
 | `C5_PURGE_WIPE ACCEL=` | Sets and saves the wipe moves' acceleration (mm/s², up to 100000). `ACCEL=0` keeps the printer's own. |
 | `C5_PURGE_WIPE FAN_TIME=` | Sets and saves how long the part fan runs at full before the wipe moves (seconds, 0 to 30, 2 by default). `purge_wipe_fan_seconds` in `[creator5_toolchanger]` sets the default. |
-| `C5_PURGE_WIPE_NOW` | Wipes now, from the purge spot, as after `C5_TOOL_PURGE`. For macros that purge on their own, such as notower. Does nothing with the switch off; away from the purge spot or with a failing pad it says "Not wiping:" and why. |
+| `C5_PURGE_WIPE_NOW` | Wipes now, from the purge spot, as after `C5_TOOL_PURGE`. For macros that purge on their own, such as notower. Does nothing with the switch off; away from the purge spot or with a failing pad it says "Not wiping:" and why. `SHAPE=`, `LOOPS=`, `PASSES=` and `FAN_TIME=` change this wipe only and are not saved; `FAN=0` leaves the part fan as it is (no fan time, no full fan). |
 | `C5_PURGE_WIPE_TRACE` | Runs the whole wipe trip slowly, with no purge and no fan. The nozzle may be cold. Needs a tool attached; refused during a print. |
 | `C5_AUTO_NOZZLE_Z T=<tool> HOTEND=<°C>` | Heats a tool and sets its nozzle Z: the setup for a test purge. |
 | `C5_TOOL_PURGE LENGTH=<mm>` | Purges at the purge spot. With the wipe on, then the fan, the strokes, and back to the purge spot. |
