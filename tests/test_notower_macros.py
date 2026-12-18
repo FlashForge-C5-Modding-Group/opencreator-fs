@@ -196,6 +196,52 @@ class NotowerPurgeTests(unittest.TestCase):
                          temps=[0.0, 230.0, 0.0, 0.0])
         self.assertNotIn("C5_PURGE_WIPE_NOW", out)
 
+    def wipe_line(self, **state):
+        out = self.purge(230.0, commands=("C5_PURGE_WIPE_NOW",), grams=1.0,
+                         temps=[0.0, 230.0, 0.0, 0.0], **{"wipe": 1, **state})
+        return [line for line in out if line.startswith("C5_PURGE_WIPE_NOW")]
+
+    def test_notower_wipe_settings_go_on_the_wipe_command(self):
+        self.assertEqual(self.wipe_line(wipe_loops=5, wipe_passes=3,
+                                        wipe_fan_time=0.5, wipe_fan=0),
+                         ["C5_PURGE_WIPE_NOW LOOPS=5 PASSES=3 FAN_TIME=0.5 FAN=0"])
+
+    def test_notower_wipe_shape_goes_on_the_wipe_command(self):
+        self.assertEqual(self.wipe_line(wipe_shape="circle", wipe_loops=5),
+                         ["C5_PURGE_WIPE_NOW SHAPE=CIRCLE LOOPS=5"])
+        self.assertEqual(self.wipe_line(wipe_shape=""), ["C5_PURGE_WIPE_NOW"])
+
+    def test_values_kalico_would_refuse_never_reach_it(self):
+        self.assertEqual(self.wipe_line(wipe_loops=201, wipe_passes=26,
+                                        wipe_fan_time=30.5),
+                         ["C5_PURGE_WIPE_NOW LOOPS=200 PASSES=25 FAN_TIME=30"])
+        self.assertEqual(self.wipe_line(wipe_loops=200, wipe_passes=25,
+                                        wipe_fan_time=30),
+                         ["C5_PURGE_WIPE_NOW LOOPS=200 PASSES=25 FAN_TIME=30"])
+        self.assertEqual(self.wipe_line(wipe_loops=0, wipe_passes=-5,
+                                        wipe_fan_time="off", wipe_shape="round"),
+                         ["C5_PURGE_WIPE_NOW"])
+        for shape in ("Strokes", "straight", "CIRCLE"):
+            self.assertEqual(self.wipe_line(wipe_shape=shape),
+                             ["C5_PURGE_WIPE_NOW SHAPE=" + shape.upper()])
+
+    def test_fan_time_0_is_sent_but_minus_1_uses_the_saved_setting(self):
+        self.assertEqual(self.wipe_line(wipe_fan_time=0),
+                         ["C5_PURGE_WIPE_NOW FAN_TIME=0"])
+        self.assertEqual(self.wipe_line(wipe_fan_time=-1, wipe_loops=-1,
+                                        wipe_passes=-1, wipe_fan=1),
+                         ["C5_PURGE_WIPE_NOW"])
+
+    def test_wipe_0_skips_the_wipe_and_keeps_the_rest(self):
+        out = self.purge(230.0, commands=("C5_PURGE_WIPE_NOW",), grams=1.0,
+                         temps=[0.0, 230.0, 0.0, 0.0], wipe=0)
+        self.assertNotIn("C5_PURGE_WIPE_NOW", out)
+        retract = out.index("G1 E-1.0 F1200")
+        self.assertEqual(out[retract:retract + 4], [
+            "G1 E-1.0 F1200", NOTOWER + "VARIABLE=seen VALUE=[1,1,1,1]",
+            "SET_FAN_SPEED FAN=fanM106 SPEED=0.4",
+            "C5_LEAVE_PURGE_BUCKET"])
+
     def test_no_wipe_command_on_an_older_kalico(self):
         out = self.purge(230.0, grams=1.0, temps=[0.0, 230.0, 0.0, 0.0],
                          wipe=1)
