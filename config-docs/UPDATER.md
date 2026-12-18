@@ -6,6 +6,14 @@ through `startup/scripts/99-opencreator-updater.sh`. Tunnel SBCs run an identica
 copy in opencreator-tunnel's `pi/opencreator-updater/`, through `update.py`. Change
 it here and copy it there; opencreator-tunnel's tests fail while the two differ.
 
+Shared config templates in `fs/usr/data/config/` are the source of truth for
+both installs. opencreator-tunnel's `pi/config` is generated from them by
+`python3 tools/sync_configs.py` (run in an opencreator-tunnel checkout next to
+this repo). A GitHub Actions workflow in opencreator-tunnel runs the sync hourly
+and commits when this repo changed; its `tests/test_config_sync.py` fails while
+the two config trees differ. Put tunnel-only differences in opencreator-tunnel's
+`tools/sync_configs.py` or `tools/config_overlay/`.
+
 ## What it does
 
 When a new template comes in (an OpenCreator update in Fluidd or Mainsail), it
