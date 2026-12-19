@@ -201,6 +201,15 @@
       "description": "Web compare (port 8791) of the SBC's Klipper config with the latest SoC config from opencreator-fs, by file, section and macro: tunnel-aware rules, line-by-line copy SoC to SBC, editing, warnings and backups.",
       "url": "https://github.com/pappicio/oc-cfg-sync.git",
       "note": "Install on the Creator 5 (SoC or tunneled). Open http://<printer>:8791 and press Check diff. Nothing is written to the SBC without confirmation; every write is backed up in config/oc-cfg-sync-backup on the SBC."
+    },
+    {
+      "id": "oc-wireguard",
+      "name": "OpenCreator WireGuard",
+      "official": false,
+      "author": "pappicio",
+      "description": "WireGuard VPN inside the Creator 5 kernel (native modules + C daemon, under 1 MB of RAM). Web page on port 8792: admin login, users with QR code and .conf, public endpoint, SoC/SBC IPs. Works in SoC and tunneled mode: from outside you open Creator and SBC with their home IPs. In tunneled mode it also installs oc-tunneled-wireguard on the SBC over SSH (plus oc-plugin manager and oc-tunneled-mdns if missing), which keeps the return route to the VPN.",
+      "url": "https://github.com/pappicio/oc-wireguard.git",
+      "note": "Creator 5 only, kernel 5.10.186+. Mandatory: static IP on the Creator (SoC) and on the SBC, public IP or DDNS as Endpoint, and on the router a UDP port forward (default 51820) to the SoC IP. Open http://<SoC IP>:8792 and create the admin first."
     }
   ]
 }
