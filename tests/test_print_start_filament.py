@@ -20,12 +20,18 @@ def macro_template(config, name):
     ).from_string(textwrap.dedent(gcode))
 
 
-def render_start(tool, tools, present=(), absent_sensors=(), sensors=None):
+def render_start(tool, tools, present=(), absent_sensors=(), sensors=None,
+                 chamber_wait=None, extra=None):
     printer = {
         "output_pin flow_calibration": {"value": 0.},
         "output_pin purge": {"value": 0.},
         "output_pin bed_leveling": {"value": 1.},
     }
+    if chamber_wait is not None:
+        printer["output_pin chamber_wait"] = {"value": float(chamber_wait)}
+        printer["heater_generic chamber_heater"] = {}
+        printer["configfile"] = {"settings": {
+            "heater_generic chamber_heater": {"max_temp": 65.}}}
     for index in range(4):
         if index not in absent_sensors:
             printer["filament_switch_sensor extruder%d_tool_start" % index] = {
@@ -38,10 +44,12 @@ def render_start(tool, tools, present=(), absent_sensors=(), sensors=None):
     messages = []
     def raise_error(message):
         raise ValueError(message)
+    params = {"TOOL": str(tool), "TOOLS": tools, "HOTEND": "220",
+              "FLOW_CALIBRATION": "0", "PURGE": "0"}
+    params.update(extra or {})
     output = macro_template(CONFIG, "_C5_PRINT_START_AFTER_BOOT").render({
         "printer": printer,
-        "params": {"TOOL": str(tool), "TOOLS": tools, "HOTEND": "220",
-                   "FLOW_CALIBRATION": "0", "PURGE": "0"},
+        "params": params,
         "rawparams": "",
         "action_raise_error": raise_error,
         "action_respond_info": lambda message: messages.append(message) or "",
@@ -113,6 +121,35 @@ class PrintStartFilamentTests(unittest.TestCase):
         self.assertIn("CANCEL_PRINT", output)
         self.assertNotIn("C5_HOME_FOR_PRINT", output)
         self.assertIn("T3", messages[0])
+
+
+class PrintStartChamberWaitTests(unittest.TestCase):
+    WAIT = 'TEMPERATURE_WAIT SENSOR="heater_generic chamber_heater"'
+
+    def test_chamber_wait_heats_and_waits_before_homing(self):
+        output, _ = render_start(0, "0", {0}, chamber_wait=True,
+                                 extra={"CHAMBER": "60"})
+        lines = [line.strip() for line in output.splitlines() if line.strip()]
+        order = [lines.index(step) for step in (
+            "M140 S0.0",
+            "SET_HEATER_TEMPERATURE HEATER=chamber_heater TARGET=60.0",
+            self.WAIT + " MINIMUM=60.0",
+            "C5_HOME_FOR_PRINT")]
+        self.assertEqual(order, sorted(order))
+
+    def test_chamber_target_is_capped_at_the_heater_max(self):
+        output, _ = render_start(0, "0", {0}, chamber_wait=True,
+                                 extra={"CHAMBER": "80"})
+        self.assertIn(self.WAIT + " MINIMUM=65.0", output)
+
+    def test_no_wait_before_homing_when_off_or_no_target(self):
+        for wait, extra in ((False, {"CHAMBER": "60"}), (True, {}),
+                            (None, {"CHAMBER": "60"})):
+            with self.subTest(wait=wait, extra=extra):
+                output, _ = render_start(0, "0", {0}, chamber_wait=wait,
+                                         extra=extra)
+                self.assertIn("C5_HOME_FOR_PRINT", output)
+                self.assertNotIn("chamber_heater", output)
 
 
 def render_entry(params, maps):
