@@ -5,6 +5,13 @@
 SCRIPTS=/usr/data/opencreator/startup/scripts
 export LD_LIBRARY_PATH=/usr/prog/Python-3.8.2/lib:/usr/prog/openssl-1.0.2d/lib:/usr/prog/libffi-3.4.4/lib:$LD_LIBRARY_PATH
 export PATH=$PATH:/opt/bin
+
+# Local time for everything started from here (timezone: yours, timezone.auto: 04-timezone.sh).
+# A zone name (Europe/Rome) goes through timezones.txt; a POSIX string (has a comma, or no /) is used as is.
+TZ=$(cat /usr/data/opencreator/timezone 2>/dev/null || cat /usr/data/opencreator/timezone.auto 2>/dev/null || true)
+case $TZ in *,*) ;; */*) TZ=$(awk -v z="$TZ" '$1 == z { print $2; exit }' /usr/data/opencreator/startup/timezones.txt 2>/dev/null || true) ;; esac
+if [ -n "$TZ" ]; then export TZ; echo "Timezone: $TZ"; else unset TZ; echo "Timezone: none (UTC)"; fi
+
 chmod 755 /usr/data/opencreator/tunneled/oc-tunneled 2>/dev/null
 [ -d /opt/bin ] && ln -sf /usr/data/opencreator/tunneled/oc-tunneled /opt/bin/oc-tunneled
 [ -d /opt/bin ] && ln -sf /usr/data/opencreator/startup/commands/oc-switchscreen /opt/bin/oc-switchscreen
