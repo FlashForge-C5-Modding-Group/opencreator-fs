@@ -46,6 +46,8 @@ URGENT = re.compile(rb"(^|\s)--urgent([ \t]+-nover)?[ \t]*$", re.M)
 MOONRAKER = "http://127.0.0.1:7125"
 # oc_plugin.py (the plugin manager) adds this to printer.cfg; no template has it.
 PLUGIN_INCLUDE = b"[include plugins/*.cfg]"
+# 10-klipper.sh adds this one below it, for the user's own files; no template has it either.
+CUSTOM_INCLUDE = b"[include custom/klipper/*.cfg]"
 # Print states where Kalico and MCU updates may run (with every heater off).
 IDLE_STATES = ("standby", "complete", "cancelled", "error")
 # Configs Klippy rewrites while it runs (save_variables): not a hand fix of a
@@ -186,12 +188,12 @@ def normalize(data: bytes) -> bytes:
 
 def history_key(data: bytes) -> bytes:
     """What a live config and an old template are matched on, to find the
-    template the config is an unedited copy of: normalized, without the plugin
-    manager's include line, and without the blank lines at the end (adding that
-    line rewrites them). The include line is then kept by the merge like any
-    other edit of yours."""
+    template the config is an unedited copy of: normalized, without the include
+    lines of the plugin manager and of custom/klipper, and without the blank
+    lines at the end (adding those lines rewrites them). The include lines are
+    then kept by the merge like any other edit of yours."""
     lines = data.splitlines(True)
-    return b"".join(l for l in lines if l.strip() != PLUGIN_INCLUDE).rstrip()
+    return b"".join(l for l in lines if l.strip() not in (PLUGIN_INCLUDE, CUSTOM_INCLUDE)).rstrip()
 
 
 def jinja_error(data: bytes) -> str | None:

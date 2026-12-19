@@ -253,6 +253,16 @@ class UpdaterTest(unittest.TestCase):
         self.assertEqual(self.live().read_bytes(), V2 + b"\n[include plugins/*.cfg]\n\n" + SAVE)
         self.assertEqual(self.base(), V2 + b"\n")
 
+    def test_missing_base_recovered_with_the_custom_include(self):
+        # 10-klipper.sh adds the custom/klipper include below the plugin one
+        tail = b"\n[include plugins/*.cfg]\n\n[include custom/klipper/*.cfg]\n\n"
+        self.commit(p=V1 + b"\n")
+        self.live().write_bytes(V1 + tail + SAVE)
+        self.commit(p=V2 + b"\n")
+        self.assertEqual(self.run_merge(), (True, []))
+        self.assertEqual(self.live().read_bytes(), V2 + tail + SAVE)
+        self.assertEqual(self.base(), V2 + b"\n")
+
     def test_plugin_include_doesnt_hide_other_edits(self):
         self.commit(p=V1)
         mine = V1.replace(b"z: 1", b"z: 7") + b"\n[include plugins/*.cfg]\n"

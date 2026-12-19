@@ -138,9 +138,10 @@ For 256 MB printers it also:
 **No base yet** (an old install, or a file the updater hasn't seen): it looks
 through the template's git history for a version your live file is an unedited
 copy of, and merges from that. A shallow checkout is looked through first, then a
-temporary full clone. The plugin manager's `[include plugins/*.cfg]` line and blank
-lines at the end of the file don't count against a match (adding that line rewrites
-them); the merge keeps the line like any edit of yours. Without an exact match, it
+temporary full clone. The plugin manager's `[include plugins/*.cfg]` line, the
+`[include custom/klipper/*.cfg]` line `10-klipper.sh` adds below it, and blank lines
+at the end of the file don't count against a match (adding those lines rewrites
+them); the merge keeps the lines like any edit of yours. Without an exact match, it
 doesn't guess: the file is a conflict, and nothing is touched.
 
 When that clone fails (no network), the merge is tried again 2 minutes later, then
