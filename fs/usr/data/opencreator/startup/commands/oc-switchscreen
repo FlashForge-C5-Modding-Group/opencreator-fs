@@ -61,7 +61,7 @@ status() {
     echo "HelixScreen:  $(state "$HELIX"), running: $(running $HELIX_PROCS)"
 }
 
-# Not during a print: HelixScreen needs about 60 MB more memory than GrumpyScreen.
+# Not during a print.
 printing() {
     command -v curl > /dev/null || return 1
     case "$(curl -s -m 5 'http://127.0.0.1:7125/printer/objects/query?print_stats=state' 2>/dev/null)" in
@@ -97,8 +97,8 @@ case "${1:-}" in
     grumpy | grumpyscreen)
         switch GrumpyScreen "$GRUMPY" "$SCRIPTS/40-grumpyscreen.sh" "$HELIX" yes ;;
     helix | helixscreen)
-        # 256 MB printers: HelixScreen's extra ~60 MB may run them out of
-        # memory. Allowed only when asked for with --force.
+        # 256 MB printers: HelixScreen is the heavier screen and memory is
+        # tight there. Allowed only when asked for with --force.
         kb=$(awk '/^MemTotal:/ { print $2; exit }' /proc/meminfo 2>/dev/null)
         if [ -n "$kb" ] && [ "$kb" -lt 393216 ]; then
             [ "${2:-}" = --force ] ||
