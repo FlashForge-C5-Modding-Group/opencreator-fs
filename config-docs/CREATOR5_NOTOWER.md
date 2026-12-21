@@ -41,7 +41,8 @@ line (`; poop=0.05`, the `;` is optional) and it uses more than one tool.
 2. AFC's `custom_tool_swap` is `_OC_TOOL_SWAP T=<n>` in
    `printer.afc-standalone.cfg`. It runs `C5_TOOL_SELECT`, then
    `_OC_NOTOWER_PURGE` when notower is armed and the print is running (not
-   paused).
+   paused). A runout switch's new tool gets the runout purge
+   (`_OC_RUNOUT_PURGE`) instead, never both.
 3. `_OC_NOTOWER_PURGE`:
    - goes to the bucket with `C5_MOVE_TO_PURGE_BUCKET`, at `travel_speed` and
      `travel_accel`. The bucket is on the frame and the head only moves in XY,
