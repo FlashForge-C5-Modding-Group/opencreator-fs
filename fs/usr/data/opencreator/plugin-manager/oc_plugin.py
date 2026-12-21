@@ -3,6 +3,7 @@
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import argparse
+import io
 import json
 import os
 import re
@@ -10,6 +11,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import socket
 import time
@@ -23,8 +25,9 @@ KLIPPER_INCLUDE = "[include plugins/*.cfg]"
 MOONRAKER_INCLUDE = "[include plugins/moonraker/*.conf]"
 KEEP = "00-oc-plugins.conf"
 CATALOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "catalog.json")
-CATALOG_URL = ("https://raw.githubusercontent.com/FlashForge-C5-Modding-Group/opencreator-fs/"
-               "main/fs/usr/data/opencreator/plugin-manager/catalog.json")
+CATALOG_URL = "https://github.com/FlashForge-C5-Modding-Group/plugin-catalog"
+CATALOG_MANIFEST = "opencreator-plugin.json"
+CATALOG_GROUPS = ("official", "unofficial")
 MODELS = {"Creator5": "Creator 5", "Creator5Pro": "Creator 5 Pro"}
 MODES = {"soc": "SoC", "sbc": "SBC"}
 MEMINFO = "/proc/meminfo"
@@ -463,6 +466,17 @@ def save_url(p, url):
 
 # ---- catalog ---------------------------------------------------------------------
 
+def _check_catalog_entry(e, where="plugin catalog entry"):
+    if not (isinstance(e, dict) and isinstance(e.get("id"), str) and ID_RE.match(e["id"])
+            and isinstance(e.get("url"), str) and e["url"]):
+        raise PluginError("%s %r needs an id and a url"
+                          % (where, e.get("id") if isinstance(e, dict) else e))
+    check_requires(e.setdefault("requires", {}), "catalog %s requires" % e["id"])
+    if not isinstance(e.setdefault("official", False), bool):
+        raise PluginError("catalog %s: official is true or false" % e["id"])
+    return e
+
+
 def _parse_catalog(text):
     try:
         c = json.loads(text)
@@ -472,13 +486,7 @@ def _parse_catalog(text):
     if not isinstance(entries, list):
         raise PluginError("the plugin catalog has no plugins list")
     for e in entries:
-        if not (isinstance(e, dict) and isinstance(e.get("id"), str) and ID_RE.match(e["id"])
-                and isinstance(e.get("url"), str) and e["url"]):
-            raise PluginError("plugin catalog entry %r needs an id and a url"
-                              % (e.get("id") if isinstance(e, dict) else e,))
-        check_requires(e.setdefault("requires", {}), "catalog %s requires" % e["id"])
-        if not isinstance(e.setdefault("official", False), bool):
-            raise PluginError("catalog %s: official is true or false" % e["id"])
+        _check_catalog_entry(e)
     return entries
 
 
@@ -490,13 +498,96 @@ def _read_catalog(path):
         raise PluginError("no plugin catalog at %s" % path)
 
 
+def _folder_entry(group, folder, e, where):
+    if not (isinstance(e, dict) and isinstance(e.get("id"), str) and ID_RE.match(e["id"])):
+        raise PluginError("%s: id must be 2-41 lowercase letters, digits, - or _" % where)
+    if e["id"] != folder:
+        raise PluginError("%s: folder %r does not match id %r" % (where, folder, e["id"]))
+    official = group == "official"
+    if "official" in e and e["official"] is not official:
+        raise PluginError("%s: official must be %s in %s/" % (where, str(official).lower(), group))
+    e["official"] = official
+    return _check_catalog_entry(e, where)
+
+
+def _read_catalog_dir(root):
+    groups = [g for g in CATALOG_GROUPS if os.path.isdir(os.path.join(root, g))]
+    if not groups:
+        raise PluginError("%s has no official or unofficial folder" % root)
+    entries = []
+    for group in groups:
+        base = os.path.join(root, group)
+        for folder in sorted(os.listdir(base)):
+            path = os.path.join(base, folder)
+            if folder.startswith(".") or not os.path.isdir(path):
+                continue
+            manifest = os.path.join(path, CATALOG_MANIFEST)
+            try:
+                with open(manifest) as f:
+                    e = json.load(f)
+            except FileNotFoundError:
+                raise PluginError("%s has no %s" % (path, CATALOG_MANIFEST))
+            except ValueError as exc:
+                raise PluginError("%s is not valid JSON: %s" % (manifest, exc))
+            entries.append(_folder_entry(group, folder, e, manifest))
+    entries.sort(key=lambda e: (not e["official"], e["id"]))
+    return entries
+
+
+def _catalog_text(entries):
+    return json.dumps({"plugins": entries}, indent=2) + "\n"
+
+
+def _fetch_repo_catalog(url):
+    m = re.match(r"^https?://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$", url)
+    if not m:
+        raise PluginError("plugin catalog URL must be a GitHub repository or a .json file: %s" % url)
+    owner, repo = m.groups()
+    tar_url = "https://codeload.github.com/%s/%s/tar.gz/refs/heads/main" % (owner, repo)
+    with urllib.request.urlopen(tar_url, timeout=15) as r:
+        data = r.read()
+    entries = []
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+            for member in tar.getmembers():
+                if not member.isfile():
+                    continue
+                parts = member.name.split("/", 1)
+                if len(parts) != 2:
+                    continue
+                path = re.match(r"^(official|unofficial)/([^/]+)/%s$" % re.escape(CATALOG_MANIFEST),
+                                parts[1])
+                if not path:
+                    continue
+                group, folder = path.groups()
+                f = tar.extractfile(member)
+                if f is None:
+                    continue
+                raw = f.read()
+                try:
+                    e = json.loads(raw.decode("utf-8"))
+                except (UnicodeDecodeError, ValueError) as exc:
+                    raise PluginError("%s is not valid JSON: %s" % (member.name, exc))
+                entries.append(_folder_entry(group, folder, e, member.name))
+    except tarfile.TarError as exc:
+        raise PluginError("the plugin catalog download is not a valid archive: %s" % exc)
+    entries.sort(key=lambda e: (not e["official"], e["id"]))
+    return entries
+
+
 def load_catalog(p):
     if not re.match(r"https?://", p.catalog):
+        if os.path.isdir(p.catalog):
+            return _read_catalog_dir(p.catalog)
         return _read_catalog(p.catalog)
     try:
-        with urllib.request.urlopen(p.catalog, timeout=10) as r:
-            text = r.read().decode("utf-8")
-        entries = _parse_catalog(text)
+        if p.catalog.endswith(".json"):
+            with urllib.request.urlopen(p.catalog, timeout=10) as r:
+                text = r.read().decode("utf-8")
+            entries = _parse_catalog(text)
+        else:
+            entries = _fetch_repo_catalog(p.catalog)
+            text = _catalog_text(entries)
     except (OSError, ValueError, PluginError) as e:
         # offline or a bad download: the last good download, else the copy shipped with OpenCreator
         fallback = p.catalog_cache if os.path.isfile(p.catalog_cache) else CATALOG

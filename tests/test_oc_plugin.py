@@ -1,9 +1,11 @@
 import importlib.util
+import io
 import json
 import os
 import pathlib
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from unittest import mock
@@ -395,6 +397,54 @@ class PluginTest(unittest.TestCase):
                 (self.tmp / "plugins" / ".catalog.json").unlink()
                 # nothing downloaded yet: the shipped copy
                 self.assertIn("sep-ai", [e["id"] for e in oc.load_catalog(oc.Paths())])
+
+    def test_folder_catalog_loads_official_and_unofficial(self):
+        root = self.tmp / "plugin-catalog"
+        write(root / "official" / "hello" / oc.CATALOG_MANIFEST,
+              json.dumps({"id": "hello", "official": True, "url": "u1"}))
+        write(root / "unofficial" / "other" / oc.CATALOG_MANIFEST,
+              json.dumps({"id": "other", "official": False, "url": "u2", "note": "n"}))
+        with mock.patch.dict(os.environ, {"OC_PLUGIN_CATALOG": str(root)}):
+            entries = oc.load_catalog(oc.Paths())
+        self.assertEqual([(e["id"], e["official"]) for e in entries],
+                         [("hello", True), ("other", False)])
+
+    def test_folder_catalog_checks_folder_name_and_group(self):
+        root = self.tmp / "plugin-catalog"
+        manifest = root / "official" / "hello" / oc.CATALOG_MANIFEST
+        write(manifest, json.dumps({"id": "other", "url": "u"}))
+        with mock.patch.dict(os.environ, {"OC_PLUGIN_CATALOG": str(root)}):
+            with self.assertRaises(oc.PluginError):
+                oc.load_catalog(oc.Paths())
+        write(manifest, json.dumps({"id": "hello", "official": False, "url": "u"}))
+        with mock.patch.dict(os.environ, {"OC_PLUGIN_CATALOG": str(root)}):
+            with self.assertRaises(oc.PluginError):
+                oc.load_catalog(oc.Paths())
+
+    def test_repo_catalog_is_downloaded_and_cached(self):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            for path, entry in (
+                    ("plugin-catalog-main/official/hello/opencreator-plugin.json",
+                     {"id": "hello", "official": True, "url": "u1"}),
+                    ("plugin-catalog-main/unofficial/other/opencreator-plugin.json",
+                     {"id": "other", "official": False, "url": "u2"})):
+                data = json.dumps(entry).encode()
+                info = tarfile.TarInfo(path)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+        resp = mock.MagicMock()
+        resp.__enter__.return_value.read.return_value = buf.getvalue()
+        with mock.patch.dict(os.environ, {"OC_PLUGIN_CATALOG": "https://github.com/example/plugin-catalog"}):
+            with mock.patch.object(oc.urllib.request, "urlopen", return_value=resp) as urlopen:
+                entries = oc.load_catalog(oc.Paths())
+            self.assertEqual([(e["id"], e["official"]) for e in entries],
+                             [("hello", True), ("other", False)])
+            self.assertEqual(urlopen.call_args[0][0],
+                             "https://codeload.github.com/example/plugin-catalog/tar.gz/refs/heads/main")
+            with mock.patch.object(oc.urllib.request, "urlopen", side_effect=OSError("offline")), \
+                    mock.patch("sys.stderr"):
+                self.assertEqual([e["id"] for e in oc.load_catalog(oc.Paths())], ["hello", "other"])
 
     # ---- tunneled
 
