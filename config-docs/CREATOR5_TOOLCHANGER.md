@@ -678,7 +678,8 @@ the modules before configuring feeder hardware that needs them.
 The **purge_wipe** switch (default off, `C5_MISC_PURGE_WIPE_ON`/`_OFF`,
 `purge_wipe_default` in `printer.creator5.cfg`) wipes the nozzle on a pad beside
 the purge spot after every `C5_TOOL_PURGE`: print start, filament load, runout
-continue and resume, and after every notower purge (`C5_PURGE_WIPE_NOW`). It needs a wiper pad fixed to the frame next to the purge
+continue and resume. Notower purges skip it unless `variable_wipe` in
+`[gcode_macro _OC_NOTOWER]` is 1 (`C5_PURGE_WIPE_NOW`). It needs a wiper pad fixed to the frame next to the purge
 spot, such as the Creator 5 wiper mod at X265
 ([OC Purge Bin with Wiper](https://makerworld.com/en/models/3706096-oc-purge-bin-with-wiper-for-creator5)
 on MakerWorld). Stock printers have none, so leave it off without one.

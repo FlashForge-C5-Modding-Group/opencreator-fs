@@ -61,10 +61,9 @@ line (`; poop=0.05`, the `;` is optional) and it uses more than one tool.
      tool's first move after the change (`G1 E3` for 3 mm); retracting the same
      length here means that push only refills the nozzle instead of leaving a
      blob on the part;
-   - with the **purge_wipe** switch on, wipes the nozzle on the pad
-     (`C5_PURGE_WIPE_NOW`, see the toolchanger page's Purge wipe), as the
-     other purges do. With it off, or on a Kalico without that command, there
-     is no wipe;
+   - with `variable_wipe: 1` (off by default) and the **purge_wipe** switch on,
+     wipes the nozzle on the pad (`C5_PURGE_WIPE_NOW`, see the toolchanger
+     page's Purge wipe), as the other purges do;
    - puts the fan back
      to the print's speed as the retract ends and leaves straight away: 5 mm
      along X out of the bucket corner (`C5_LEAVE_PURGE_BUCKET`), then out
@@ -91,6 +90,7 @@ In `[gcode_macro _OC_NOTOWER]` in `printer.creator5.cfg`:
 | `variable_retract` | 1.0 | retract after the purge, mm, for tools the file gives no `RETRACT<n>` for |
 | `variable_default_density` | 1.24 | g/cm³ when the slicer gives no density (PLA) |
 | `variable_purge_fan` | 1.0 | part fan during the purge, 0 to 1. With the purge wipe on, the wipe runs the fan at full for `FAN_TIME` (2 s by default) after the purge either way |
+| `variable_wipe` | 0 | 1 also wipes on the pad after notower's purges, when the **purge_wipe** switch is on. It runs on every tool change and adds a few seconds each |
 
 `_OC_NOTOWER` on its own prints whether notower is armed and how much it purges.
 
