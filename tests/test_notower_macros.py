@@ -37,6 +37,7 @@ class NotowerArmingTests(unittest.TestCase):
             NOTOWER + "VARIABLE=temps VALUE=[220.0,220.0,240.0,220.0]",
             NOTOWER + "VARIABLE=densities VALUE=[0.0,0.0,1.27,0.0]",
             NOTOWER + "VARIABLE=retracts VALUE=[0.0,0.0,0.0,0.0]",
+            NOTOWER + "VARIABLE=flows VALUE=[0.0,0.0,0.0,0.0]",
             NOTOWER + "VARIABLE=armed VALUE=1",
         ])
         armed = out.index(NOTOWER + "VARIABLE=armed VALUE=1")
@@ -55,6 +56,12 @@ class NotowerArmingTests(unittest.TestCase):
                      "HOTEND": "220", "POOP": "0.05",
                      "RETRACT0": "3", "RETRACT2": "2.5"})
         self.assertIn(NOTOWER + "VARIABLE=retracts VALUE=[3.0,0.0,2.5,0.0]", out)
+
+    def test_slicer_flow_limits_are_stored_per_tool(self):
+        out = start({"TOOL": "0", "TOOLS": "0", "USED_TOOLS": "0,2",
+                     "HOTEND": "220", "POOP": "0.05",
+                     "FLOW0": "15", "FLOW2": "3.5"})
+        self.assertIn(NOTOWER + "VARIABLE=flows VALUE=[15.0,0.0,3.5,0.0]", out)
 
     def test_single_tool_or_no_poop_never_arms(self):
         for params in ({"TOOL": "1", "TOOLS": "1", "HOTEND": "220", "POOP": "2"},
@@ -148,6 +155,19 @@ class NotowerPurgeTests(unittest.TestCase):
         out = self.purge(230.0, grams=1.0, temps=[0.0, 230.0, 0.0, 0.0],
                          retracts=[3.0, 0.0, 3.0, 3.0])
         self.assertIn("G1 E-1.0 F1200", out)
+
+    def test_purges_at_the_slicers_flow_for_that_tool(self):
+        out = self.purge(230.0, grams=1.0, temps=[0.0, 230.0, 0.0, 0.0],
+                         flows=[0.0, 5.0, 0.0, 0.0])
+        # 5 mm3/s over 2.40528 mm2 of filament is 2.08 mm/s: F125 (mm/min)
+        self.assertTrue(all(line.endswith(" F125") for line in out
+                            if line.startswith("G1 E") and "E-" not in line))
+
+    def test_tool_without_a_slicer_flow_keeps_variable_flow(self):
+        out = self.purge(230.0, grams=1.0, temps=[0.0, 230.0, 0.0, 0.0],
+                         flows=[8.0, 0.0, 8.0, 8.0])
+        self.assertTrue(all(line.endswith(" F249") for line in out
+                            if line.startswith("G1 E") and "E-" not in line))
 
     def test_wipes_after_the_retract_when_kalico_has_the_wipe(self):
         out = self.purge(230.0, commands=("C5_PURGE_WIPE_NOW",), grams=1.0,
