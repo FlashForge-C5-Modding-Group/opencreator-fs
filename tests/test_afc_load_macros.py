@@ -7,14 +7,17 @@ import jinja2
 CONFIG = pathlib.Path(__file__).resolve().parents[1] / "fs" / "usr" / "data" / "config" / "printer.afc-standalone.cfg"
 
 
-def render(macro, state="idle", homed="xyz", **params):
+def render(macro, state="idle", homed="xyz", lanes=(), current=None, **params):
     text = CONFIG.read_text(encoding="utf-8")
     gcode = text.split("[gcode_macro %s]\n" % macro, 1)[1].split("\n[", 1)[0].split("gcode:\n", 1)[1]
     # comments between sections belong to the next macro
     gcode = "\n".join(l for l in gcode.splitlines() if not l.startswith("#"))
     template = jinja2.Environment("{%", "%}", "{", "}").from_string(textwrap.dedent(gcode))
-    printer = {"print_stats": {"state": state}, "toolhead": {"homed_axes": homed}}
-    out = template.render(params=params, printer=printer, rawparams=" ".join("%s=%s" % kv for kv in params.items()))
+    printer = {"print_stats": {"state": state}, "toolhead": {"homed_axes": homed},
+               "AFC": {"current_load": current}}
+    printer.update({"AFC_lane " + lane: {} for lane in lanes})
+    out = template.render(params=params, printer=printer, rawparams=" ".join("%s=%s" % kv for kv in params.items()),
+                          action_respond_info=lambda msg: "")
     return [l.strip() for l in out.splitlines() if l.strip()]
 
 
@@ -38,6 +41,28 @@ class ChangeToolTest(unittest.TestCase):
 
     def test_print_stays_afc(self):
         self.assertEqual(render("CHANGE_TOOL", state="printing", LANE="extruder2"), ["_AFC_CHANGE_TOOL LANE=extruder2"])
+
+
+class ToolUnloadTest(unittest.TestCase):
+    def test_head_lane_is_unloaded_by_hand(self):
+        for state in ("idle", "printing", "paused"):
+            self.assertEqual(render("TOOL_UNLOAD", state=state, LANE="extruder1"),
+                             ["_C5_UNLOAD_PROMPT TOOL=1"])
+
+    def test_current_head_lane_without_lane(self):
+        self.assertEqual(render("TOOL_UNLOAD", current="extruder3"), ["_C5_UNLOAD_PROMPT TOOL=3"])
+        self.assertEqual(render("TOOL_UNLOAD"), ["_C5_UNLOAD_PROMPT TOOL=?"])
+
+    def test_ace_lane_keeps_afc_unload(self):
+        lanes = ("lane1", "lane2", "lane3", "lane4")
+        self.assertEqual(render("TOOL_UNLOAD", lanes=lanes, LANE="lane2"), ["_AFC_TOOL_UNLOAD LANE=lane2"])
+        self.assertEqual(render("TOOL_UNLOAD", lanes=lanes, current="lane4"), ["_AFC_TOOL_UNLOAD"])
+
+    def test_prompt_says_cut_and_pull(self):
+        text = "\n".join(render("_C5_UNLOAD_PROMPT", TOOL="1"))
+        self.assertIn("prompt_begin Unload T1", text)
+        self.assertIn("Cut the filament where it enters T1, then pull it back out", text)
+        self.assertIn("Close|_C5_UNLOAD_CLOSE", text)
 
 
 class RequireHomedTest(unittest.TestCase):
