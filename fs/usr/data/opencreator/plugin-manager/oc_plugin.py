@@ -503,10 +503,7 @@ def _folder_entry(group, folder, e, where):
         raise PluginError("%s: id must be 2-41 lowercase letters, digits, - or _" % where)
     if e["id"] != folder:
         raise PluginError("%s: folder %r does not match id %r" % (where, folder, e["id"]))
-    official = group == "official"
-    if "official" in e and e["official"] is not official:
-        raise PluginError("%s: official must be %s in %s/" % (where, str(official).lower(), group))
-    e["official"] = official
+    e["official"] = group == "official"
     return _check_catalog_entry(e, where)
 
 

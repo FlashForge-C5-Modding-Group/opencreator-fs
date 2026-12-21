@@ -409,7 +409,7 @@ class PluginTest(unittest.TestCase):
         self.assertEqual([(e["id"], e["official"]) for e in entries],
                          [("hello", True), ("other", False)])
 
-    def test_folder_catalog_checks_folder_name_and_group(self):
+    def test_folder_catalog_sets_official_from_folder(self):
         root = self.tmp / "plugin-catalog"
         manifest = root / "official" / "hello" / oc.CATALOG_MANIFEST
         write(manifest, json.dumps({"id": "other", "url": "u"}))
@@ -417,9 +417,12 @@ class PluginTest(unittest.TestCase):
             with self.assertRaises(oc.PluginError):
                 oc.load_catalog(oc.Paths())
         write(manifest, json.dumps({"id": "hello", "official": False, "url": "u"}))
+        write(root / "unofficial" / "other" / oc.CATALOG_MANIFEST,
+              json.dumps({"id": "other", "official": True, "url": "u2"}))
         with mock.patch.dict(os.environ, {"OC_PLUGIN_CATALOG": str(root)}):
-            with self.assertRaises(oc.PluginError):
-                oc.load_catalog(oc.Paths())
+            entries = oc.load_catalog(oc.Paths())
+        self.assertEqual([(e["id"], e["official"]) for e in entries],
+                         [("hello", True), ("other", False)])
 
     def test_repo_catalog_is_downloaded_and_cached(self):
         buf = io.BytesIO()
