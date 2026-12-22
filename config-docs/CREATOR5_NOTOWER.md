@@ -107,7 +107,17 @@ cancels a print. They need a
 Kalico whose `C5_PURGE_WIPE_NOW` takes `SHAPE`, `LOOPS`, `PASSES`, `FAN_TIME`
 and `FAN`; an older one ignores them and wipes with its saved settings.
 
-`_OC_NOTOWER` on its own prints whether notower is armed and how much it purges.
+`_OC_NOTOWER` on its own prints whether notower is armed and how much it purges,
+and what its wipe will do, for example:
+
+```
+notower: 0.05 g per tool change
+notower wipe: strokes, 1 pass, fan 2 s
+```
+
+A value marked `(from C5_PURGE_WIPE)` is the saved one, because notower's own
+setting is `''`, -1 or an unknown shape. With no wipe it says why: `variable_wipe 0`, the
+purge_wipe switch off, or a Kalico without `C5_PURGE_WIPE_NOW`.
 
 ## Time
 
