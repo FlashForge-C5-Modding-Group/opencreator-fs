@@ -62,6 +62,11 @@ zero; `toolchange_sensor_settle_ms` (50) gives the dock and mount switches
 time to settle before each check. `M400`, synchronous motor commands, and
 post-move dock/grab switch verification remain.
 
+Before travelling, a tool change lowers the bed to `safe_z` (10 mm). In a
+print sliced by object, it lowers the bed further, to the tallest part printed
+so far plus `by_object_z_clearance` (2 mm, the same margin PAUSE uses), so the
+head clears finished objects on its way to the docks and back.
+
 A change stops about six times to check switches, and the first move after
 each stop is scheduled `toolchange_start_delay` seconds ahead (0.1; the
 toolhead default is 0.25). The klippy log has one line per change with the
