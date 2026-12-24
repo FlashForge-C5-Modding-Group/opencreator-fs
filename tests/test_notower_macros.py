@@ -1,4 +1,7 @@
+import textwrap
 import unittest
+
+import jinja2
 
 from tests.test_mpc_macros import (START_CONFIG, RaisedError, render,
                                    render_print_start, section, variables)
@@ -190,6 +193,37 @@ class NotowerPurgeTests(unittest.TestCase):
                          temps=[0.0, 230.0, 0.0, 0.0])
         self.assertNotIn("C5_PURGE_WIPE_NOW", out)
 
+    def wipe_line(self, **state):
+        out = self.purge(230.0, commands=("C5_PURGE_WIPE_NOW",), grams=1.0,
+                         temps=[0.0, 230.0, 0.0, 0.0], **{"wipe": 1, **state})
+        return [line for line in out if line.startswith("C5_PURGE_WIPE_NOW")]
+
+    def test_notower_wipe_settings_go_on_the_wipe_command(self):
+        self.assertEqual(self.wipe_line(wipe_loops=5, wipe_passes=3,
+                                        wipe_fan_time=0.5, wipe_fan=0),
+                         ["C5_PURGE_WIPE_NOW LOOPS=5 PASSES=3 FAN_TIME=0.5 FAN=0"])
+
+    def test_notower_wipe_shape_goes_on_the_wipe_command(self):
+        self.assertEqual(self.wipe_line(wipe_shape="circle", wipe_loops=5),
+                         ["C5_PURGE_WIPE_NOW SHAPE=CIRCLE LOOPS=5"])
+        self.assertEqual(self.wipe_line(wipe_shape=""), ["C5_PURGE_WIPE_NOW"])
+
+    def test_fan_time_0_is_sent_but_minus_1_uses_the_saved_setting(self):
+        self.assertEqual(self.wipe_line(wipe_fan_time=0),
+                         ["C5_PURGE_WIPE_NOW FAN_TIME=0"])
+        self.assertEqual(self.wipe_line(wipe_fan_time=-1, wipe_loops=-1,
+                                        wipe_passes=-1, wipe_fan=1),
+                         ["C5_PURGE_WIPE_NOW"])
+
+    def test_wipe_0_skips_the_wipe_and_keeps_the_rest(self):
+        out = self.purge(230.0, commands=("C5_PURGE_WIPE_NOW",), grams=1.0,
+                         temps=[0.0, 230.0, 0.0, 0.0], wipe=0)
+        self.assertNotIn("C5_PURGE_WIPE_NOW", out)
+        retract = out.index("G1 E-1.0 F1200")
+        self.assertEqual(out[retract:retract + 3], [
+            "G1 E-1.0 F1200", "SET_FAN_SPEED FAN=fanM106 SPEED=0.4",
+            "C5_LEAVE_PURGE_BUCKET"])
+
     def test_no_wipe_command_on_an_older_kalico(self):
         out = self.purge(230.0, grams=1.0, temps=[0.0, 230.0, 0.0, 0.0],
                          wipe=1)
@@ -198,6 +232,62 @@ class NotowerPurgeTests(unittest.TestCase):
     def test_current_target_without_a_print_temperature(self):
         out = self.purge(245.0, grams=1.0, temps=[0.0, 0.0, 0.0, 0.0])
         self.assertIn("SET_HEATER_TEMPERATURE HEATER=extruder1 TARGET=245.0", out)
+
+
+class NotowerStatusTests(unittest.TestCase):
+    SAVED = {"purge_wipe_shape": "strokes", "purge_wipe_passes": 25,
+             "purge_wipe_circle_loops": 30, "purge_wipe_fan_seconds": 2.0}
+
+    def status(self, switch=1.0, commands=("C5_PURGE_WIPE_NOW",), saved=None,
+               **state):
+        printer = {
+            "gcode": {"commands": {name: {} for name in commands}},
+            "output_pin purge_wipe": {"value": switch},
+            "creator5_toolchanger": dict(self.SAVED, **(saved or {})),
+        }
+        body = section(START_CONFIG, "gcode_macro _OC_NOTOWER")
+        gcode = textwrap.dedent(body.split("gcode:\n", 1)[1])
+        said = []
+        jinja2.Environment("{%", "%}", "{", "}").from_string(gcode).render(
+            printer=printer, params={}, rawparams="",
+            action_respond_info=lambda m: said.append(m) or "",
+            **notower_state(**state))
+        return said
+
+    def test_armed_and_wipe_off_by_default(self):
+        self.assertEqual(self.status(armed=1, grams=0.05), [
+            "notower: 0.05 g per tool change",
+            "notower wipe: off (variable_wipe 0)"])
+
+    def test_says_why_the_wipe_will_not_run(self):
+        self.assertEqual(self.status(wipe=1, switch=0.0)[1],
+                         "notower wipe: off (purge_wipe switch off)")
+        self.assertEqual(self.status(wipe=1, commands=())[1],
+                         "notower wipe: off (this Kalico has no C5_PURGE_WIPE_NOW)")
+
+    def test_notower_values_show_without_the_saved_mark(self):
+        self.assertEqual(self.status(wipe=1, wipe_shape="strokes",
+                                     wipe_passes=1, wipe_fan_time=2)[1],
+                         "notower wipe: strokes, 1 pass, fan 2 s")
+        self.assertEqual(self.status(wipe=1, wipe_shape="circle", wipe_loops=5,
+                                     wipe_fan=0)[1],
+                         "notower wipe: circle, 5 loops, fan left as the purge had it")
+
+    def test_unset_values_show_the_saved_ones(self):
+        self.assertEqual(self.status(wipe=1)[1],
+                         "notower wipe: strokes (from C5_PURGE_WIPE), "
+                         "25 passes (from C5_PURGE_WIPE), "
+                         "fan 2 s (from C5_PURGE_WIPE)")
+        self.assertEqual(self.status(wipe=1, saved={"purge_wipe_shape": "circle"},
+                                     wipe_fan_time=0)[1],
+                         "notower wipe: circle (from C5_PURGE_WIPE), "
+                         "30 loops (from C5_PURGE_WIPE), fan 0 s")
+
+    def test_even_passes_show_rounded_up_and_bad_shape_is_named(self):
+        self.assertEqual(self.status(wipe=1, wipe_passes=2, wipe_fan_time=1)[1],
+                         "notower wipe: strokes (from C5_PURGE_WIPE), 3 passes, fan 1 s")
+        self.assertEqual(self.status(wipe=1, wipe_shape="round")[1],
+                         "notower wipe: wipe_shape 'round' is not 'strokes' or 'circle'")
 
 
 if __name__ == "__main__":

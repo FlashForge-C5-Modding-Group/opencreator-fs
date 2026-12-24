@@ -63,7 +63,8 @@ line (`; poop=0.05`, the `;` is optional) and it uses more than one tool.
      blob on the part;
    - with `variable_wipe: 1` (off by default) and the **purge_wipe** switch on,
      wipes the nozzle on the pad (`C5_PURGE_WIPE_NOW`, see the toolchanger
-     page's Purge wipe), as the other purges do;
+     page's Purge wipe), as the other purges do, with notower's own `wipe_*`
+     settings below for that wipe only;
    - puts the fan back
      to the print's speed as the retract ends and leaves straight away: 5 mm
      along X out of the bucket corner (`C5_LEAVE_PURGE_BUCKET`), then out
@@ -89,10 +90,32 @@ In `[gcode_macro _OC_NOTOWER]` in `printer.creator5.cfg`:
 | `variable_flow` | 10.0 | purge flow, mm³/s, for tools the file gives no `FLOW<n>` for |
 | `variable_retract` | 1.0 | retract after the purge, mm, for tools the file gives no `RETRACT<n>` for |
 | `variable_default_density` | 1.24 | g/cm³ when the slicer gives no density (PLA) |
-| `variable_purge_fan` | 1.0 | part fan during the purge, 0 to 1. With the purge wipe on, the wipe runs the fan at full for `FAN_TIME` (2 s by default) after the purge either way |
+| `variable_purge_fan` | 1.0 | part fan during the purge, 0 to 1. With the purge wipe on, the wipe runs the fan at full for `FAN_TIME` (2 s by default) after the purge unless `wipe_fan` is 0 |
 | `variable_wipe` | 0 | 1 also wipes on the pad after notower's purges, when the **purge_wipe** switch is on. It runs on every tool change and adds a few seconds each |
+| `variable_wipe_shape` | `''` | `'circle'` or `'strokes'`, with the quotes: the shape of the notower wipe (`SHAPE`) |
+| `variable_wipe_loops` | -1 | circles in the notower wipe (`LOOPS`), for the circle shape |
+| `variable_wipe_passes` | -1 | strokes in the notower wipe (`PASSES`, odd; even rounds up), for the strokes shape |
+| `variable_wipe_fan_time` | -1 | seconds of full part fan before the notower wipe (`FAN_TIME`) |
+| `variable_wipe_fan` | 1 | 0 leaves the part fan as the purge had it (`FAN=0`): no fan time, no full fan during the wipe. With `purge_fan` 0 the fan stays off from the purge to the end of the wipe |
 
-`_OC_NOTOWER` on its own prints whether notower is armed and how much it purges.
+The `wipe_*` settings change notower's wipe only. Print start, `RESUME`,
+filament loads and the other purges keep the saved `C5_PURGE_WIPE` settings, so
+notower's wipe, which runs on every tool change, can be tuned short without
+changing those. `''` and -1 use the saved `C5_PURGE_WIPE` setting. They need a
+Kalico whose `C5_PURGE_WIPE_NOW` takes `SHAPE`, `LOOPS`, `PASSES`, `FAN_TIME`
+and `FAN`; an older one ignores them and wipes with its saved settings.
+
+`_OC_NOTOWER` on its own prints whether notower is armed and how much it purges,
+and what its wipe will do, for example:
+
+```
+notower: 0.05 g per tool change
+notower wipe: strokes, 1 pass, fan 2 s
+```
+
+A value marked `(from C5_PURGE_WIPE)` is the saved one, because notower's own
+setting is `''` or -1. With no wipe it says why: `variable_wipe 0`, the
+purge_wipe switch off, or a Kalico without `C5_PURGE_WIPE_NOW`.
 
 ## Time
 
