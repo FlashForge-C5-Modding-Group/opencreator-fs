@@ -454,12 +454,21 @@ class OverlayTest(unittest.TestCase):
         src = self.tmp / "clone" / "fs" / "usr" / "data" / "grumpyscreen" / "languages"
         src.mkdir(parents=True)
         (src / "de.json").write_text('{"name": "Deutsch"}')
+        happy = src.parents[1] / "happyscreen" / "languages"
+        happy.mkdir(parents=True)
+        (happy / "ja-22.bin").write_bytes(b"\x00font")
+        s.happyscreen = self.tmp / "happyscreen"
         s.sync_loopscript()
         self.assertFalse(s.grumpyscreen.exists())  # not installed: left alone
         s.grumpyscreen.mkdir()
         (s.grumpyscreen / "grumpyscreen").write_bytes(b"\x7fELF")
         s.sync_loopscript()
         self.assertEqual((s.grumpyscreen / "languages" / "de.json").read_text(), '{"name": "Deutsch"}')
+        self.assertFalse(s.happyscreen.exists())
+        s.happyscreen.mkdir()
+        (s.happyscreen / "happyscreen").write_bytes(b"\x7fELF")
+        s.sync_loopscript()
+        self.assertEqual((s.happyscreen / "languages" / "ja-22.bin").read_bytes(), b"\x00font")
 
     def test_switchscreen_command_executable(self):
         # /opt/bin/oc-switchscreen links to it, so it must run by name
