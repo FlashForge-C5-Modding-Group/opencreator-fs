@@ -27,11 +27,12 @@ skips their boot stage while a power-on doesn't.
 
 ## Steps
 
-1. Pause `08-mcu-wake.sh` (`SIGSTOP`), or it would release the boards from their boot stage.
-2. `C5_MCU_BOOTLOADER BOARDS=…` through Moonraker for the IAP boards; Klipper shuts down.
-3. Pause Klippy (`SIGSTOP`) so it leaves the UARTs alone, saving each port's settings.
-4. `IAPCommand` per board (3 tries, like `run.sh`), then `ISPCommand` for the mainboard.
-5. Restore the port settings, kill Klippy (`10-klipper.sh` starts it again) and resume the wake script,
+1. Turn all heaters off: with one on, its board shuts down while Klippy is paused.
+2. Pause `08-mcu-wake.sh` (`SIGSTOP`), or it would release the boards from their boot stage.
+3. `C5_MCU_BOOTLOADER BOARDS=…` through Moonraker for the IAP boards; Klipper shuts down.
+4. Pause Klippy (`SIGSTOP`) so it leaves the UARTs alone, saving each port's settings.
+5. `IAPCommand` per board (3 tries, like `run.sh`), then `ISPCommand` for the mainboard.
+6. Restore the port settings, kill Klippy (`10-klipper.sh` starts it again) and resume the wake script,
    which releases the boards still in their boot stage. A trap does this on any exit.
 
 ## Needs

@@ -33,6 +33,7 @@ esac
 case "$*" in
     *printer/info*) printf '%s' '{"result":{"state":"ready"}}' ;;
     *print_stats*) printf '%s' '{"result":{"status":{"print_stats":{"state":"'"$MOONRAKER_STATE"'"}}}}' ;;
+    *TURN_OFF_HEATERS*) echo heaters off >> "$FLASH_MARKER" ;;
     *) printf '%s' '{}' ;;
 esac
 ''')
@@ -75,7 +76,9 @@ esac
     def test_confirmed_idle_allows_mainboard_flash(self):
         result = self.flash("standby")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.marker.read_text().strip(), "ISPCommand")
+        # a heater left on would shut its board down while Klippy is paused
+        self.assertEqual(self.marker.read_text().split("\n")[:2],
+                         ["heaters off", "ISPCommand"])
         self.assertIn("mainboard: flashed", result.stdout)
 
 
