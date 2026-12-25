@@ -79,9 +79,16 @@ class NotowerArmingTests(unittest.TestCase):
                            "POOP": poop})
 
 
+RUNOUT_PURGE_DONE = "SET_GCODE_VARIABLE MACRO=C5_FILAMENT_RUNOUT VARIABLE=purge_tool VALUE=-1"
+
+
 class NotowerSwapTests(unittest.TestCase):
-    def swap(self, armed, state):
+    def swap(self, armed, state, purge_tool=-1, target=220., temperature=219.5):
+        # can_extrude is always true: the extruders' min_extrude_temp is -200
         printer = {"gcode_macro _OC_NOTOWER": {"armed": armed},
+                   "gcode_macro C5_FILAMENT_RUNOUT": {"purge_tool": purge_tool},
+                   "extruder2": {"target": target, "temperature": temperature,
+                                 "can_extrude": True},
                    "print_stats": {"state": state}}
         return render(START_CONFIG, "gcode_macro _OC_TOOL_SWAP", printer,
                       {"T": "2"})
@@ -92,6 +99,55 @@ class NotowerSwapTests(unittest.TestCase):
         for armed, state in ((0, "printing"), (1, "paused"), (1, "standby")):
             with self.subTest(armed=armed, state=state):
                 self.assertEqual(self.swap(armed, state), ["C5_TOOL_SELECT T=2"])
+
+    def test_runout_switch_tool_gets_the_runout_purge_once_instead(self):
+        # Whatever notower and the print state say: the runout has stopped the
+        # print, and notower must not purge the same pickup a second time
+        for armed in (0, 1):
+            for state in ("paused", "printing"):
+                with self.subTest(armed=armed, state=state):
+                    self.assertEqual(self.swap(armed, state, purge_tool=2), [
+                        RUNOUT_PURGE_DONE, "C5_TOOL_SELECT T=2",
+                        "_OC_RUNOUT_PURGE"])
+
+    def test_a_flagged_tool_short_of_print_heat_is_a_stale_flag(self):
+        # A real switch heats the new tool to its print temperature and waits
+        # (to within 1 C) before the pickup. Anything else: no purge
+        for target, temperature in ((0., 22.), (100., 100.), (140., 140.),
+                                    (220., 180.), (220., 214.9)):
+            with self.subTest(target=target, temperature=temperature):
+                self.assertEqual(
+                    self.swap(0, "paused", 2, target, temperature),
+                    [RUNOUT_PURGE_DONE, "C5_TOOL_SELECT T=2"])
+                self.assertEqual(
+                    self.swap(1, "printing", 2, target, temperature),
+                    [RUNOUT_PURGE_DONE, "C5_TOOL_SELECT T=2",
+                     "_OC_NOTOWER_PURGE T=2"])
+
+    def test_a_flagged_tool_at_print_heat_purges(self):
+        for target, temperature in ((150., 150.), (220., 215.), (220., 221.),
+                                    (260., 259.)):
+            with self.subTest(target=target, temperature=temperature):
+                self.assertEqual(
+                    self.swap(0, "paused", 2, target, temperature),
+                    [RUNOUT_PURGE_DONE, "C5_TOOL_SELECT T=2",
+                     "_OC_RUNOUT_PURGE"])
+
+    def test_no_runout_switch_leaves_the_pickup_as_it_was(self):
+        self.assertEqual(self.swap(1, "printing"),
+                         ["C5_TOOL_SELECT T=2", "_OC_NOTOWER_PURGE T=2"])
+        self.assertEqual(self.swap(0, "paused"), ["C5_TOOL_SELECT T=2"])
+
+    def test_a_flag_for_another_tool_is_used_up_without_a_runout_purge(self):
+        # Left by a switch that refused to start: the next pickup, of any
+        # tool, clears it and gets only what it would have got anyway
+        for purge_tool in (0, 1, 3):
+            with self.subTest(purge_tool=purge_tool):
+                self.assertEqual(self.swap(1, "printing", purge_tool), [
+                    RUNOUT_PURGE_DONE, "C5_TOOL_SELECT T=2",
+                    "_OC_NOTOWER_PURGE T=2"])
+                self.assertEqual(self.swap(0, "paused", purge_tool),
+                                 [RUNOUT_PURGE_DONE, "C5_TOOL_SELECT T=2"])
 
 
 class NotowerPurgeTests(unittest.TestCase):

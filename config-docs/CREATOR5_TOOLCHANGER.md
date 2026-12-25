@@ -649,7 +649,8 @@ when Z is homed and uses machine coordinates, independent of nozzle Z offsets.
 AFC's `custom_tool_swap` and `custom_unselect` entries route
 physical changes into the Klippy safety coordinator. `custom_tool_swap` goes
 through `_OC_TOOL_SWAP`, which adds the notower bucket purge, see
-[CREATOR5_NOTOWER.md](CREATOR5_NOTOWER.md). AFC's
+[CREATOR5_NOTOWER.md](CREATOR5_NOTOWER.md), or the runout switch's purge (see
+"Filament runout and loading"). AFC's
 `enable_standalone_purge` is on for each tool, but AFC purges nothing itself
 (`poop` is off). It only marks new filament: when filament is pushed into a
 tool without a load, AFC sets that lane's `need_purge`, and print start
@@ -689,7 +690,7 @@ the modules before configuring feeder hardware that needs them.
 The **purge_wipe** switch (default off, `C5_MISC_PURGE_WIPE_ON`/`_OFF`,
 `purge_wipe_default` in `printer.creator5.cfg`) wipes the nozzle on a pad beside
 the purge spot after every `C5_TOOL_PURGE`: print start, filament load, runout
-continue and resume. Notower purges skip it unless `variable_wipe` in
+continue, runout switch and resume. Notower purges skip it unless `variable_wipe` in
 `[gcode_macro _OC_NOTOWER]` is 1 (`C5_PURGE_WIPE_NOW`). It needs a wiper pad fixed to the frame next to the purge
 spot, such as the Creator 5 wiper mod at X265
 ([OC Purge Bin with Wiper](https://makerworld.com/en/models/3706096-oc-purge-bin-with-wiper-for-creator5)
@@ -882,9 +883,14 @@ to the purge bucket and opens a Fluidd/Mainsail prompt.
   Z offset and only checks it is in the safe 0.5 to 5 mm range, since a
   toolchange or a re-select clears the automatic nozzle Z baseline.
 - **Switch to Tm** appears for every other tool whose sensor detects filament.
-  `C5_RUNOUT_SWITCH` heats Tm to Tn's print temperature, swaps heads, maps Tn's
-  slicer tool to Tm, returns to the paused position with Tm's offsets, resumes,
-  and turns Tn's heater off.
+  The button runs `_OC_RUNOUT_SWITCH`: `C5_RUNOUT_SWITCH` heats Tm to Tn's
+  print temperature, swaps heads, maps Tn's slicer tool to Tm, purges Tm,
+  returns to the paused position with Tm's offsets, resumes, and turns Tn's
+  heater off. The purge (`_OC_RUNOUT_PURGE`, run by `_OC_TOOL_SWAP` as it picks
+  Tm up) is `RESUME`'s `purge_length` (20 mm) at the bucket at the current
+  height, with a wipe when **purge_wipe** is on, then leaves the bucket and
+  primes the purge's retract back, as `RESUME` does. `C5_RUNOUT_SWITCH` run on
+  its own doesn't purge. If the purge fails, the print pauses with Tm attached.
 - Closing the prompt leaves the print paused.
   `RESUME` or `CANCEL_PRINT` work as usual.
 
@@ -895,7 +901,7 @@ Fluidd/Mainsail, or `SET_RUNOUT LANE=extruder RUNOUT=extruder2`). When that tool
 runs out, the print doesn't pause: it stops after its current line, retracts the
 same way, lifts the nozzle 5 mm and switches to the backup without asking.
 `C5_FILAMENT_RUNOUT TOOL=n TO=m` runs the same switch as the prompt's **Switch to
-Tm**, which resumes printing. Later `Tn` commands in the file go to Tm (`SET_MAP`),
+Tm**, purge included, which resumes printing. Later `Tn` commands in the file go to Tm (`SET_MAP`),
 and so do `M104`/`M109 Tn`. `C5_PRINT_STOP` resets the mapping. If the backup has
 no filament, the print pauses and the prompt appears instead. If the switch fails,
 the print pauses.
