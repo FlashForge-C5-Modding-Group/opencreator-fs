@@ -39,6 +39,16 @@
       "note": "Installing it changes nothing. On the printer as root, sh /usr/data/opencreator/plugins/emmc-expand/bin/emmc-expand.sh reports what it would do; add --expand to expand. If it says so, reboot and run --expand again to finish."
     },
     {
+      "id": "screen-mirror",
+      "name": "Screen Mirror",
+      "official": true,
+      "author": "OpenCreator",
+      "description": "See and touch the printer's screen from anywhere, through a link of your own. Off until you set one.",
+      "url": "https://github.com/FlashForge-C5-Modding-Group/screen-mirror.git",
+      "requires": {"modes": ["soc", "sbc"], "memory_mb": 512},
+      "note": "Needs a small relay of your own first, free on Cloudflare: the README shows how. Whoever has the link can use the printer, heaters included, so treat it like a password. Install it on the printer, also on tunneled ones."
+    },
+    {
       "id": "octoeverywhere",
       "name": "OctoEverywhere for OpenCreator",
       "official": false,
