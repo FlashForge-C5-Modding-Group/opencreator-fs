@@ -96,7 +96,7 @@ any client that shows Klipper prompts can answer it.
 | Bed Heat Soak | Do you want bed heat soaking enabled? | No / Yes | Sets the `bed_soak` switch |
 | Offsets and docking | Where the offsets come from, and the calibration commands if they're off | Next | Next page |
 | VFA compensation | Recommends recalibrating VFA once, what it does, and where to run it (VFA, under Calibrations) | Next | Next page; nothing runs |
-| Thank you! | Thanks for using OpenCreator, Public Beta 0.1.0, and the Discord link, https://discord.gg/RsdkqDtfww | Finish | Closes the dialog |
+| Thank you! | Thanks for using OpenCreator, Public Beta 0.2.0, and the Discord link, https://discord.gg/RsdkqDtfww | Finish | Closes the dialog |
 
 **Clog Detection.** With it on, a tool's filament wheel (`fm_exN`) stopping
 while that tool is printing and its filament switch still sees filament
