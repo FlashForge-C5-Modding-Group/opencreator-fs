@@ -27,6 +27,8 @@ if [ -d "$CONFIG_DIR" ]; then
     [ ! -f "$CONFIG_DIR/happyscreen.cfg" ] || CONFIG_FILE=$CONFIG_DIR/happyscreen.cfg
 fi
 
+. "$(dirname "$0")/../screen-timezone.sh"
+
 # Custom kernels can show boot messages on the screen (framebuffer console):
 # hand the screen to the UI, or the console's text and cursor draw over it
 for v in /sys/class/vtconsole/vtcon*; do
@@ -34,6 +36,7 @@ for v in /sys/class/vtconsole/vtcon*; do
 done
 
 while true; do
+    use_screen_timezone
     "$HAPPY" >> /tmp/happyscreen.log 2>&1
     sleep 3
 done
