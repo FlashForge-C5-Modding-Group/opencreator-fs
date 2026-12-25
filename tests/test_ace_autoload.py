@@ -31,16 +31,13 @@ def render(macro, printer, params):
     return lines, messages
 
 
-def render_purge(tool=2, commands=("C5_CLEAR_NEED_PURGE",)):
+def render_purge(tool=2, commands=("C5_CLEAR_NEED_PURGE",), loaded=True):
     printer = {
+        "AFC_lane lane3": {"tool_loaded": loaded},
         "creator5_toolchanger": {"active_tool": tool},
-        "toolhead": {"extruder": "extruder%d" % tool if tool else "extruder"},
-        "extruder": {"target": 220.},
-        "extruder2": {"target": 220.},
-        "heater_bed": {"target": 60.},
         "gcode": {"commands": {name: {} for name in commands}},
     }
-    return render("_ACE_PURGE", printer, {})[0]
+    return render("_ACE_PURGE", printer, {"LANE": "lane3"})[0]
 
 
 def render_switch(saved=None, **params):
@@ -61,6 +58,9 @@ class AcePurgeTests(unittest.TestCase):
         lines = render_purge(commands=())
         self.assertIn("C5_TOOL_PURGE KEEP_Z=1", lines)
         self.assertFalse(any("C5_CLEAR_NEED_PURGE" in line for line in lines))
+
+    def test_a_failed_load_keeps_the_mark_and_is_not_purged(self):
+        self.assertEqual(render_purge(loaded=False), [])
 
 
 class AfcAutoloadSwitchTests(unittest.TestCase):
