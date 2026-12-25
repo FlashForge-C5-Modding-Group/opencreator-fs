@@ -430,7 +430,9 @@ with `C5_LEAVE_PURGE_BUCKET` and docks hot, as a tool change does, with its
 heater set to the 100 °C preheat (or its print temperature if that is lower).
 There is no wiper cooldown at print start. Only prepared tools need filament and fitted nozzles: a used
 tool with no filament at its tool-start switch cancels the print before
-anything heats. To
+anything heats. A used tool fed by an ACE lane is checked against AFC as well,
+and can be loaded instead of cancelling; see "ACE lane loaded at print start".
+To
 prepare multiple tools at startup, pass an explicit list such as
 `C5_PRINT_START TOOL=3 TOOLS=1,3 BED=60 HOTEND=220`; the selected `TOOL`
 must be in `TOOLS`. By default each listed tool uses `HOTEND`; pass
@@ -671,9 +673,73 @@ load purges: `variable_auto_load_filament` of `C5_LOAD_FILAMENT` in
 length instead of `purge_length`. The console shows a line such as
 `T1: new filament, purging 80 mm`. After the purge, `C5_CLEAR_NEED_PURGE
 T=<0-3>` clears the mark. A finished load clears it too (the load's Yes
-confirm, a feed while paused, and the runout Load), so a tool loaded through
-AFC gets no extra purge. Changing the material or colour in AFC without new
-filament isn't detected.
+confirm, a feed while paused, the runout Load, and the ACE load's own purge in
+`_ACE_PURGE`), so a tool loaded through AFC gets no extra purge. Changing the
+material or colour in AFC without new filament isn't detected.
+A marked tool whose filament came from an ACE lane purges the common
+`purge_length` (50 mm) instead of the 80 mm hand-load length, the same length
+`_ACE_PURGE` uses after an ACE load; the console line reads
+`T1: new ACE filament (lane2), purging`.
+
+**ACE lane loaded at print start.** The tool-start switch alone cannot tell a
+loaded head from one the ACE has only fed a spool up to, so a print on such a
+head used to extrude nothing. For every used tool fed by an ACE lane,
+`C5_PRINT_START` now asks AFC whether the head is loaded
+(`AFC_extruder extruderN.lane_loaded`) as well as reading the switch, and
+decides before anything heats:
+
+| The head | What happens |
+|---|---|
+| Loaded, switch on | nothing to do, as before |
+| Loaded, switch empty | cancels: `AFC says lane2 is loaded in T1, but T1's filament switch is empty…` |
+| Not loaded, one ready ACE lane | that lane is loaded at the bucket, then purged once |
+| Not loaded, more than one ACE lane maps to it | cancels and names the lanes; it never guesses |
+| Not loaded, the lane's slot is empty | cancels with the usual `no filament detected in selected T1…` |
+| Not loaded, the ACE is not connected or AFC is in an error | cancels: `the ACE isn't ready, so T1 can't be loaded…` |
+| Not loaded, `AFC_AUTOLOAD` off | cancels: `T1 has no filament loaded (lane2 is ready…)` |
+
+A slot counts as holding a spool only when its lane's `prep` flag is set. The
+RFID fields (`sku`, `material`, `uid`) are ignored, because a ghost tag fills
+them in for an empty slot. A tool with no ACE lane — fed straight into its
+toolhead, or on a printer without AFC — keeps the switch-only check and the
+80 mm hand-load purge.
+
+The loads happen inside the existing preparation loop in
+`_OC_PRINT_START_REST`, which `C5_PRINT_START` passes an
+`AUTOLOAD="1:lane2,3:lane4"` list. Each head in turn is selected, moved to the
+bucket, heated to its print temperature, then `TOOL_LOAD` feeds its lane in
+with the head already hot on the carriage, and it is purged once at
+`purge_length` before it docks. Heads are loaded strictly one at a time, so the
+loads never switch on a third hotend alongside the two that preheat during
+homing. Because the head is already over the bucket when the load runs, any
+filament the load pushes out of the nozzle falls into the bucket, never on the
+bed. During a print, AFC's `TOOL_LOAD` sets the hotend to the sliced file's
+temperature for that tool (other layers, not the first layer), so the purge
+runs at that temperature. A cancel asked for during print start is checked by
+`_OC_START_CHECK` before each load, as before; a load that has started
+finishes first.
+
+AFC answers a failed load with `PAUSE`, not with an error, so `TOOL_LOAD` is
+followed by `_OC_AUTOLOAD_CHECK T=<0-3> LANE=<lane>`. That is a separate macro
+so it is rendered after the load has run. If AFC is paused, in an error state,
+or the lane is still not `tool_loaded`, it raises, and virtual SD's
+`on_error_gcode` cancels the print: the pause is cleared, the heaters go off
+and the head docks.
+
+**`AFC_AUTOLOAD`** switches the whole thing off. It is a macro, not an output
+pin, so a plugin can call it:
+
+| Command | Does |
+|---|---|
+| `AFC_AUTOLOAD` | reports `ACE auto-load at print start: ON` or `OFF` |
+| `AFC_AUTOLOAD ENABLE=0` | off: an empty ACE-fed head cancels the print instead |
+| `AFC_AUTOLOAD ENABLE=1` | on again |
+
+It is on until switched off, and the setting survives a restart: it is saved as
+`c5_afc_autoload` in the `save_variables` file
+`/usr/data/opencreator/klipper/config/c5_misc_variables.cfg`, and print start
+reads it from there, so there is only one copy of the state. `C5_MISC` reports
+it along with the print switches when an ACE is configured.
 
 The Creator 5 AFC profile disables the unused TD-1 reader check,
 virtual-lane filament-weight timer, feeder quiet-mode switch, and AFC macro

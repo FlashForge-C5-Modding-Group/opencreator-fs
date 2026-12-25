@@ -20,13 +20,43 @@ def macro_template(config, name):
     ).from_string(textwrap.dedent(gcode))
 
 
+def strip_comments(output):
+    """Rendered lines without the G-code comments Klipper discards."""
+    return [line.strip() for line in output.splitlines()
+            if line.strip() and not line.strip().startswith("#")]
+
+
+def add_ace(printer, lanes, unit="ACE_1", connected=True, afc_error=False,
+            lane_loaded=None, saved=None):
+    """Model an ACE unit with the lanes {name: {extruder, prep, ...}}.
+
+    saved=None models a printer without [save_variables] (AFC_AUTOLOAD on by
+    default), "absent" one whose file has no c5_afc_autoload key yet.
+    """
+    printer["AFC"] = {"lanes": list(lanes), "error_state": afc_error}
+    printer["AFC_ACE2 " + unit] = {"ace_connected": connected}
+    for name, spec in lanes.items():
+        lane = {"unit": unit, "prep": False, "tool_loaded": False}
+        lane.update(spec)
+        printer["AFC_lane " + name] = lane
+    for index in range(4):
+        printer["AFC_extruder extruder%d" % index] = {
+            "lane_loaded": (lane_loaded or {}).get(index)}
+    if saved is not None:
+        variables = {} if saved == "absent" else {"c5_afc_autoload": saved}
+        printer["save_variables"] = {"variables": variables}
+    return printer
+
+
 def render_start(tool, tools, present=(), absent_sensors=(), sensors=None,
-                 chamber_wait=None, extra=None):
+                 chamber_wait=None, extra=None, ace=None):
     printer = {
         "output_pin flow_calibration": {"value": 0.},
         "output_pin purge": {"value": 0.},
         "output_pin bed_leveling": {"value": 1.},
     }
+    if ace is not None:
+        add_ace(printer, **ace)
     if chamber_wait is not None:
         printer["output_pin chamber_wait"] = {"value": float(chamber_wait)}
         printer["heater_generic chamber_heater"] = {}
@@ -150,6 +180,251 @@ class PrintStartChamberWaitTests(unittest.TestCase):
                                          extra=extra)
                 self.assertIn("C5_HOME_FOR_PRINT", output)
                 self.assertNotIn("chamber_heater", output)
+
+
+STAGED = {"lanes": {"lane2": {"extruder": "extruder1", "prep": True}}}
+
+
+class PrintStartAceLoadDecisionTests(unittest.TestCase):
+    """_C5_PRINT_START_AFTER_BOOT decides per used head: loaded, load, cancel."""
+
+    def assert_cancel(self, output, messages, fragment):
+        self.assertIn("CANCEL_PRINT", output)
+        self.assertNotIn("C5_HOME_FOR_PRINT", output)
+        self.assertNotIn("SET_HEATER_TEMPERATURE", output)
+        self.assertNotIn("M140", output)
+        self.assertNotIn("AUTOLOAD=", output)
+        self.assertTrue(any(fragment in message for message in messages),
+                        messages)
+
+    def test_staged_spool_at_the_head_switch_is_loaded_not_printed_on(self):
+        # The switch reads filament, but AFC has not loaded the lane: the head
+        # is empty and printing on it would extrude nothing.
+        output, messages = render_start(1, "1", {1}, ace=STAGED)
+        self.assertNotIn("CANCEL_PRINT", output)
+        self.assertEqual(messages, [])
+        self.assertIn('_OC_PRINT_START_REST  AUTOLOAD="1:lane2"',
+                      " ".join(strip_comments(output)))
+
+    def test_spool_waiting_in_the_ace_is_loaded_too(self):
+        output, messages = render_start(1, "1", ace=STAGED)
+        self.assertNotIn("CANCEL_PRINT", output)
+        self.assertEqual(messages, [])
+        self.assertIn('AUTOLOAD="1:lane2"', output)
+
+    def test_every_autoloaded_head_is_passed_on_in_order(self):
+        ace = {"lanes": {"lane4": {"extruder": "extruder3", "prep": True},
+                         "lane2": {"extruder": "extruder1", "prep": True}}}
+        output, _ = render_start(1, "1,3", ace=ace)
+        self.assertIn('AUTOLOAD="1:lane2,3:lane4"', output)
+
+    def test_empty_ace_lane_keeps_todays_no_filament_cancel(self):
+        ace = {"lanes": {"lane2": {"extruder": "extruder1", "prep": False}}}
+        output, messages = render_start(1, "1", ace=ace)
+        self.assert_cancel(output, messages, "no filament detected in selected T1")
+
+    def test_ghost_tag_slot_cancels_like_an_empty_one(self):
+        # A ghost RFID tag fills in sku/material while the slot stays empty, so
+        # presence is read from prep only.
+        ace = {"lanes": {"lane2": {"extruder": "extruder1", "prep": False,
+                                   "sku": "AHPLDB-107", "material": "PLA"}}}
+        output, messages = render_start(1, "1", ace=ace)
+        self.assert_cancel(output, messages, "no filament detected in selected T1")
+
+    def test_two_ace_lanes_on_one_head_never_guess(self):
+        ace = {"lanes": {"lane2": {"extruder": "extruder1", "prep": True},
+                         "lane5": {"extruder": "extruder1", "prep": True}}}
+        output, messages = render_start(1, "1", ace=ace)
+        self.assert_cancel(output, messages,
+                           "T1 is fed by more than one ACE lane (lane2, lane5)")
+
+    def test_switch_off_cancels_and_names_the_switch(self):
+        ace = dict(STAGED, saved=0)
+        output, messages = render_start(1, "1", {1}, ace=ace)
+        self.assert_cancel(output, messages,
+                           "T1 has no filament loaded (lane2 is ready in the ACE)")
+        self.assertIn("turn on AFC_AUTOLOAD", messages[0])
+
+    def test_switch_on_or_unset_loads(self):
+        for saved in (1, "absent", None):
+            with self.subTest(saved=saved):
+                output, _ = render_start(1, "1", ace=dict(STAGED, saved=saved))
+                self.assertIn('AUTOLOAD="1:lane2"', output)
+
+    def test_ace_not_ready_cancels(self):
+        for ace in (dict(STAGED, connected=False), dict(STAGED, afc_error=True)):
+            with self.subTest(ace=ace):
+                output, messages = render_start(1, "1", ace=ace)
+                self.assert_cancel(output, messages,
+                                   "the ACE isn't ready, so T1 can't be loaded")
+
+    def test_loaded_lane_with_an_empty_switch_is_unclear_and_cancels(self):
+        ace = dict(STAGED, lane_loaded={1: "lane2"})
+        ace["lanes"] = {"lane2": {"extruder": "extruder1", "prep": True,
+                                  "tool_loaded": True}}
+        output, messages = render_start(1, "1", ace=ace)
+        self.assert_cancel(
+            output, messages,
+            "AFC says lane2 is loaded in T1, but T1's filament switch is empty")
+
+    def test_a_loaded_head_prints_exactly_as_before(self):
+        ace = {"lanes": {"lane2": {"extruder": "extruder1", "prep": True,
+                                   "tool_loaded": True}},
+               "lane_loaded": {1: "lane2"}}
+        output, messages = render_start(1, "1", {1}, ace=ace)
+        self.assertEqual(messages, [])
+        self.assertNotIn("AUTOLOAD=", output)
+        self.assertEqual(strip_comments(output),
+                         strip_comments(render_start(1, "1", {1})[0]))
+
+    def test_a_standalone_head_keeps_the_switch_only_check(self):
+        # lane extruder1 is fed straight into its toolhead: no ACE unit object
+        # is named by its unit, so the ACE rules do not apply to T1.
+        lanes = {"lane3": {"extruder": "extruder2", "prep": True},
+                 "extruder1": {"extruder": "extruder1", "unit": "Turtle_1",
+                               "prep": True}}
+        output, messages = render_start(1, "1", ace={"lanes": lanes})
+        self.assert_cancel(output, messages, "no filament detected in selected T1")
+        output, messages = render_start(1, "1", {1}, ace={"lanes": lanes})
+        self.assertNotIn("CANCEL_PRINT", output)
+        self.assertNotIn("AUTOLOAD=", output)
+        self.assertEqual(messages, [])
+
+    def test_one_cancel_for_several_bad_heads(self):
+        ace = {"lanes": {"lane2": {"extruder": "extruder1", "prep": False},
+                         "lane3": {"extruder": "extruder2", "prep": True},
+                         "lane4": {"extruder": "extruder2", "prep": True}}}
+        output, messages = render_start(1, "1,2", ace=ace)
+        self.assertEqual(strip_comments(output).count("CANCEL_PRINT"), 1)
+        self.assertEqual(len(messages), 2)
+        self.assertIn("no filament detected in selected T1", messages[0])
+        self.assertIn("more than one ACE lane", messages[1])
+
+
+def render_rest(tools, autoload="", purge=0, need_purge=(False,) * 4,
+                lane_loaded=None, commands=("C5_CLEAR_NEED_PURGE",),
+                extra=None):
+    printer = {
+        "output_pin purge": {"value": float(purge)},
+        "output_pin bed_leveling": {"value": 1.},
+        "output_pin purge_line": {"value": 0.},
+        "output_pin purge_line_all_tools": {"value": 0.},
+        "creator5_toolchanger": {"build_plate_detected": True,
+                                 "need_purge": list(need_purge)},
+        "gcode": {"commands": {name: {} for name in commands}},
+        "gcode_macro C5_LOAD_FILAMENT": {"auto_load_filament": 80.},
+        "bed_mesh": {"profiles": {}},
+        "toolhead": {"axis_minimum": {"x": 0., "y": 0.},
+                     "axis_maximum": {"x": 280., "y": 280.}},
+        "exclude_object": {"objects": []},
+        "configfile": {"settings": {}},
+    }
+    for index in range(4):
+        printer["AFC_extruder extruder%d" % index] = {
+            "lane_loaded": (lane_loaded or {}).get(index)}
+    params = {"TOOL": tools.split(",")[0], "TOOLS": tools, "HOTEND": "220",
+              "BED": "60", "PURGE": str(purge), "BUILDPLATE_CHECK": "0"}
+    if autoload:
+        params["AUTOLOAD"] = autoload
+    params.update(extra or {})
+    messages = []
+    output = macro_template(CONFIG, "_OC_PRINT_START_REST").render({
+        "printer": printer,
+        "params": params,
+        "rawparams": "",
+        "action_raise_error": lambda message: (_ for _ in ()).throw(
+            ValueError(message)),
+        "action_respond_info": lambda message: messages.append(message) or "",
+    })
+    return strip_comments(output)
+
+
+class PrintStartAceLoadLoopTests(unittest.TestCase):
+    """_OC_PRINT_START_REST loads the AUTOLOAD heads inside the prime loop."""
+
+    LOAD_STEPS = ("AFC_SELECT_TOOL TOOL=extruder1", "C5_MOVE_TO_PURGE_BUCKET",
+                  "TEMPERATURE_WAIT SENSOR=extruder1 MINIMUM=218.0",
+                  "_AFC_TOOL_LOAD LANE=lane2",
+                  "_OC_AUTOLOAD_CHECK T=1 LANE=lane2", "C5_TOOL_PURGE",
+                  "C5_CLEAR_NEED_PURGE T=1", "C5_LEAVE_PURGE_BUCKET",
+                  "AFC_UNSELECT_TOOL")
+
+    def test_load_runs_hot_at_the_bucket_then_purges_once_and_clears(self):
+        lines = render_rest("1", autoload="1:lane2")
+        order = [lines.index(step) for step in self.LOAD_STEPS]
+        self.assertEqual(order, sorted(order), lines)
+        self.assertEqual(lines.count("C5_TOOL_PURGE"), 1)
+        self.assertNotIn("C5_TOOL_PURGE LENGTH=80.0", lines)
+        self.assertIn('RESPOND MSG="T1: new ACE filament (lane2), purging"',
+                      lines)
+        # a cancel asked for during the heat-up still stops before the load
+        wait = lines.index("TEMPERATURE_WAIT SENSOR=extruder1 MINIMUM=218.0")
+        load = lines.index("_AFC_TOOL_LOAD LANE=lane2")
+        self.assertIn("_OC_START_CHECK", lines[wait:load])
+
+    def test_two_heads_are_loaded_one_at_a_time_with_one_purge_each(self):
+        for purge in (0, 1):
+            with self.subTest(purge=purge):
+                lines = render_rest("1,3", autoload="1:lane2,3:lane4",
+                                    purge=purge)
+                self.assertEqual(lines.count("C5_TOOL_PURGE"), 2)
+                self.assertEqual(lines.count("_AFC_TOOL_LOAD LANE=lane2"), 1)
+                self.assertEqual(lines.count("_AFC_TOOL_LOAD LANE=lane4"), 1)
+                order = [lines.index(step) for step in (
+                    "_AFC_TOOL_LOAD LANE=lane2", "AFC_UNSELECT_TOOL",
+                    "AFC_SELECT_TOOL TOOL=extruder3", "_AFC_TOOL_LOAD LANE=lane4")]
+                self.assertEqual(order, sorted(order), lines)
+
+    def test_a_marked_ace_head_purges_the_common_length_without_a_load(self):
+        lines = render_rest("1", need_purge=(False, True, False, False),
+                            lane_loaded={1: "lane2"})
+        self.assertNotIn("_AFC_TOOL_LOAD LANE=lane2", lines)
+        self.assertEqual(lines.count("C5_TOOL_PURGE"), 1)
+        self.assertIn("C5_CLEAR_NEED_PURGE T=1", lines)
+
+    def test_a_marked_standalone_head_keeps_its_hand_load_length(self):
+        lines = render_rest("1", need_purge=(False, True, False, False),
+                            lane_loaded={1: "extruder1"})
+        self.assertIn("C5_TOOL_PURGE LENGTH=80.0", lines)
+        self.assertIn('RESPOND MSG="T1: new filament, purging 80 mm"', lines)
+
+    def test_no_autoload_leaves_the_loop_as_it_was(self):
+        self.assertEqual(render_rest("1"), render_rest("1", autoload="bad"))
+        self.assertNotIn("TOOL_LOAD", " ".join(render_rest("1", purge=1)))
+
+    def test_an_older_kalico_without_the_clear_command_still_loads(self):
+        lines = render_rest("1", autoload="1:lane2", commands=())
+        self.assertIn("_AFC_TOOL_LOAD LANE=lane2", lines)
+        self.assertEqual(lines.count("C5_TOOL_PURGE"), 1)
+        self.assertFalse(any("C5_CLEAR_NEED_PURGE" in line for line in lines))
+
+
+def render_autoload_check(lane="lane2", tool_loaded=True, paused=False,
+                          error_state=False):
+    printer = {
+        "pause_resume": {"is_paused": paused},
+        "AFC": {"error_state": error_state},
+        "AFC_lane lane2": {"tool_loaded": tool_loaded},
+    }
+    def raise_error(message):
+        raise ValueError(message)
+    return macro_template(CONFIG, "_OC_AUTOLOAD_CHECK").render(
+        printer=printer, params={"T": "1", "LANE": lane},
+        action_raise_error=raise_error)
+
+
+class AutoloadCheckTests(unittest.TestCase):
+    def test_a_good_load_does_nothing(self):
+        self.assertEqual(strip_comments(render_autoload_check()), [])
+
+    def test_a_failed_load_raises_so_the_print_cancels(self):
+        for name, kwargs in (("paused", {"paused": True}),
+                            ("afc error", {"error_state": True}),
+                            ("not loaded", {"tool_loaded": False}),
+                            ("unknown lane", {"lane": "lane9"})):
+            with self.subTest(name=name):
+                with self.assertRaisesRegex(ValueError, "failed"):
+                    render_autoload_check(**kwargs)
 
 
 def render_entry(params, maps):

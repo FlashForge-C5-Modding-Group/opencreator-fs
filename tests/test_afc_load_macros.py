@@ -17,6 +17,7 @@ def render(macro, state="idle", homed="xyz", lanes=(), current=None, loaded=(), 
     template = jinja2.Environment("{%", "%}", "{", "}").from_string(textwrap.dedent(gcode))
     printer = {"print_stats": {"state": state}, "toolhead": {"homed_axes": homed, "extruder": "extruder1"},
                "pause_resume": {"is_paused": is_paused},
+               "creator5_toolchanger": {"active_tool": 1}, "gcode": {"commands": {}},
                "AFC_extruder extruder1": {"tool_start_status": at_switch},
                "AFC": {"current_load": current}}
     printer.update({"AFC_lane " + lane: {"tool_loaded": lane in loaded, "extruder": "extruder1"} for lane in lanes})
