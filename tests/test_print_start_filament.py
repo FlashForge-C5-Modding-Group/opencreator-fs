@@ -344,7 +344,7 @@ class PrintStartAceLoadLoopTests(unittest.TestCase):
 
     LOAD_STEPS = ("AFC_SELECT_TOOL TOOL=extruder1", "C5_MOVE_TO_PURGE_BUCKET",
                   "TEMPERATURE_WAIT SENSOR=extruder1 MINIMUM=218.0",
-                  "TOOL_LOAD LANE=lane2",
+                  "_AFC_TOOL_LOAD LANE=lane2",
                   "_OC_AUTOLOAD_CHECK T=1 LANE=lane2", "C5_TOOL_PURGE",
                   "C5_CLEAR_NEED_PURGE T=1", "C5_LEAVE_PURGE_BUCKET",
                   "AFC_UNSELECT_TOOL")
@@ -359,7 +359,7 @@ class PrintStartAceLoadLoopTests(unittest.TestCase):
                       lines)
         # a cancel asked for during the heat-up still stops before the load
         wait = lines.index("TEMPERATURE_WAIT SENSOR=extruder1 MINIMUM=218.0")
-        load = lines.index("TOOL_LOAD LANE=lane2")
+        load = lines.index("_AFC_TOOL_LOAD LANE=lane2")
         self.assertIn("_OC_START_CHECK", lines[wait:load])
 
     def test_two_heads_are_loaded_one_at_a_time_with_one_purge_each(self):
@@ -368,17 +368,17 @@ class PrintStartAceLoadLoopTests(unittest.TestCase):
                 lines = render_rest("1,3", autoload="1:lane2,3:lane4",
                                     purge=purge)
                 self.assertEqual(lines.count("C5_TOOL_PURGE"), 2)
-                self.assertEqual(lines.count("TOOL_LOAD LANE=lane2"), 1)
-                self.assertEqual(lines.count("TOOL_LOAD LANE=lane4"), 1)
+                self.assertEqual(lines.count("_AFC_TOOL_LOAD LANE=lane2"), 1)
+                self.assertEqual(lines.count("_AFC_TOOL_LOAD LANE=lane4"), 1)
                 order = [lines.index(step) for step in (
-                    "TOOL_LOAD LANE=lane2", "AFC_UNSELECT_TOOL",
-                    "AFC_SELECT_TOOL TOOL=extruder3", "TOOL_LOAD LANE=lane4")]
+                    "_AFC_TOOL_LOAD LANE=lane2", "AFC_UNSELECT_TOOL",
+                    "AFC_SELECT_TOOL TOOL=extruder3", "_AFC_TOOL_LOAD LANE=lane4")]
                 self.assertEqual(order, sorted(order), lines)
 
     def test_a_marked_ace_head_purges_the_common_length_without_a_load(self):
         lines = render_rest("1", need_purge=(False, True, False, False),
                             lane_loaded={1: "lane2"})
-        self.assertNotIn("TOOL_LOAD LANE=lane2", lines)
+        self.assertNotIn("_AFC_TOOL_LOAD LANE=lane2", lines)
         self.assertEqual(lines.count("C5_TOOL_PURGE"), 1)
         self.assertIn("C5_CLEAR_NEED_PURGE T=1", lines)
 
@@ -394,7 +394,7 @@ class PrintStartAceLoadLoopTests(unittest.TestCase):
 
     def test_an_older_kalico_without_the_clear_command_still_loads(self):
         lines = render_rest("1", autoload="1:lane2", commands=())
-        self.assertIn("TOOL_LOAD LANE=lane2", lines)
+        self.assertIn("_AFC_TOOL_LOAD LANE=lane2", lines)
         self.assertEqual(lines.count("C5_TOOL_PURGE"), 1)
         self.assertFalse(any("C5_CLEAR_NEED_PURGE" in line for line in lines))
 
