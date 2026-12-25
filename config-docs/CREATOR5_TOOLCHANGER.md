@@ -450,7 +450,7 @@ and runtime G-code offsets. Partial Z results are not kept if XY probing fails.
 
 Fluidd's Fans & Outputs panel shows the virtual output pins **flow_calibration**,
 **purge**, **purge_line**, **bed_leveling**, **bed_soak**, **clog_detection**,
-**lower_bed_on_end**, **dock_on_cancel**, **park_carriage_on_end**, **purge_wipe** (see Purge wipe),
+**lower_bed_on_end**, **dock_on_cancel**, **gentle_toolchange**, **park_carriage_on_end**, **purge_wipe** (see Purge wipe),
 **quiet_mode**,
 **startup_tune**, and
 **print_start_tune** controls as on/off switches (plus **chamber_heat_fan_full** on the Pro,
@@ -485,6 +485,12 @@ Its startup default and travel speed are `lower_bed_on_end_default` and `lower_b
 print. Off makes `CANCEL_PRINT` call `C5_PRINT_STOP DOCK=0`, which leaves the
 attached tool on the head and skips carriage parking; heaters and fans still
 turn off, and a normal print end uses the default `DOCK=1` so it still docks.
+**gentle_toolchange** (default off,
+`C5_MISC_GENTLE_TOOLCHANGE_ON`/`_OFF`) makes tool changes softer, about 4
+seconds instead of 3. It caps the speeds between and into the docks and the
+acceleration at `gentle_toolchange_speed`, `gentle_toolchange_contact_speed` and
+`gentle_toolchange_accel`, needs no restart, and can be switched during a print:
+the next change uses it.
 **park_carriage_on_end** (default off,
 `C5_MISC_PARK_CARRIAGE_ON_END_ON`/`_OFF`) runs `C5_PARK_CARRIAGE` after the print-end dock: the
 empty carriage moves inboard of the docks, then to `park_x`/`park_y` (back left,
