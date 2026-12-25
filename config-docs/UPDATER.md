@@ -102,6 +102,12 @@ For each template it keeps a copy of the last version it applied, the **base**
    defines (`_OC_TOOL_SWAP`). Without the last applied commit in the checkout, only the
    newest commit's message counts.
 
+Every check also looks for a hotend or bed with no `control` anywhere, which stops Klipper
+with `pid_profile: 'control' has to be specified`. An update that turned MPC off again left
+some printers like that. It puts `control = pid` back in the `SAVE_CONFIG` block and saves the
+old file as `printer.cfg.before-control-fix`; run `C5_PID_CALIBRATE` afterwards. A heater
+that has a `control`, like `mpc`, is left alone.
+
 Every check also repairs a live config with more than one `SAVE_CONFIG` block: it keeps
 the last one (the printer's calibration) and saves the old file as
 `<file>.before-save-fix`. An earlier urgent update left two in `printer.cfg`, the
@@ -181,10 +187,10 @@ The first run after install only notes the checkout's commit
   Moonraker checkout Moonraker calls invalid straight away (see
   [MOONRAKER_REPO.md](MOONRAKER_REPO.md)).
 - The nginx snippets in `/usr/data/nginx/conf.d` are updated.
-- GrumpyScreen's translations (`fs/usr/data/grumpyscreen/languages/*.json`) are copied
-  beside its binary in `/usr/data/grumpyscreen/languages`, only where GrumpyScreen is
-  installed. Languages you added yourself are kept. GrumpyScreen picks up changes the next
-  time it starts.
+- GrumpyScreen's and HappyScreen's translations (`fs/usr/data/grumpyscreen/languages` and
+  `fs/usr/data/happyscreen/languages`) are copied beside their binaries, only where that
+  screen is installed. Languages you added yourself are kept. The screen picks up changes
+  the next time it starts.
 - `/usr/prog/PROGRAM/software/firmwareExe` is updated only while it's the OpenCreator
   launcher, never over FlashForge's own binary, so a rollback to stock stays.
 

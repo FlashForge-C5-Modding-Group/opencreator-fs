@@ -459,6 +459,24 @@ class PrintStartMappingTests(unittest.TestCase):
         self.assertIn('TOOL="3" HOTEND3="240"', output)
 
 
+class PrintStartLightTests(unittest.TestCase):
+    def light(self, back, printer):
+        out = macro_template(CONFIG, "_OC_LIGHT").render(back=back, printer=printer)
+        return [line.strip() for line in out.splitlines() if line.strip() and not line.startswith("#")]
+
+    def test_light_comes_back_first(self):
+        output = macro_template(CONFIG, "C5_PRINT_START").render(
+            printer={}, params={"TOOL": "0"}, rawparams="")
+        self.assertLess(output.index("_OC_LIGHT"), output.index("_C5_PRINT_START_AFTER_BOOT"))
+        self.assertEqual(self.light(0.6, {"led chamber_led": {}}), [
+            "SET_LED LED=chamber_led WHITE=0.6",
+            "SET_GCODE_VARIABLE MACRO=_OC_LIGHT VARIABLE=back VALUE=0"])
+
+    def test_light_left_alone(self):
+        self.assertEqual(self.light(0, {"led chamber_led": {}}), [])   # not turned off by the screen
+        self.assertEqual(self.light(1, {}), [])
+
+
 def render_runout(name, tool, sensors, temp=220, commands=(), docked=0):
     printer = {
         "gcode_macro C5_FILAMENT_RUNOUT": {

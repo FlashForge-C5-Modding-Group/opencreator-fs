@@ -1,21 +1,29 @@
 #!/bin/sh
-# oc-switchscreen: switch the touchscreen between GrumpyScreen and HelixScreen.
+# oc-switchscreen: switch the touchscreen between HappyScreen, GrumpyScreen and HelixScreen.
 #   oc-switchscreen            show which screen is on and running
-#   oc-switchscreen grumpy     turn GrumpyScreen on, HelixScreen off
-#   oc-switchscreen helix      turn HelixScreen on, GrumpyScreen off (--force on 256 MB printers)
-# One screen at a time, as the installer sets it up: 40-grumpyscreen.sh and
-# 41-helixscreen.sh only start the screen install.json's touchscreen names,
-# and only if its binary is executable; the other one stays on the printer,
-# not executable. See config-docs/CREATOR5_SCREENS.md.
+#   oc-switchscreen happy      turn HappyScreen on (recommended); downloads its latest
+#                              release if it isn't installed
+#   oc-switchscreen grumpy     turn GrumpyScreen on
+#   oc-switchscreen helix      turn HelixScreen on (--force on 256 MB printers running
+#                              Klipper themselves)
+# One screen at a time, as the installer sets it up: 40-grumpyscreen.sh,
+# 41-helixscreen.sh and 42-happyscreen.sh only start the screen install.json's
+# touchscreen names, and only if its binary is executable; the others stay on the
+# printer, not executable. See config-docs/CREATOR5_SCREENS.md.
 
 # The process patterns below are expanded unquoted: no globbing against files.
 set -f
 OC_ROOT=${OC_ROOT:-}
+PATH=$PATH:/opt/bin:/opt/sbin
 SCRIPTS=$OC_ROOT/usr/data/opencreator/startup/scripts
 GRUMPY=$OC_ROOT/usr/data/grumpyscreen/grumpyscreen
 HELIX=$OC_ROOT/usr/data/helixscreen/bin/helix-screen
+HAPPY_DIR=$OC_ROOT/usr/data/happyscreen
+HAPPY=$HAPPY_DIR/happyscreen
+HAPPY_REPO=FlashForge-C5-Modding-Group/HappyScreen
 INSTALL_STATE=$OC_ROOT/usr/data/opencreator/install.json
 
+HAPPY_PROCS="*42-happyscreen.sh* */happyscreen/happyscreen*"
 GRUMPY_PROCS="*40-grumpyscreen.sh* */grumpyscreen/grumpyscreen*"
 HELIX_PROCS="*41-helixscreen.sh* */helixscreen/bin/helix-launcher.sh* */helixscreen/bin/helix-watchdog* */helixscreen/bin/helix-screen* */helixscreen/bin/helix-splash*"
 
@@ -57,6 +65,7 @@ stop() {  # stop PATTERN...: the startup loop goes too, so it can't start the sc
 }
 
 status() {
+    echo "HappyScreen:  $(state "$HAPPY"), running: $(running $HAPPY_PROCS)"
     echo "GrumpyScreen: $(state "$GRUMPY"), running: $(running $GRUMPY_PROCS)"
     echo "HelixScreen:  $(state "$HELIX"), running: $(running $HELIX_PROCS)"
 }
@@ -70,14 +79,56 @@ printing() {
     return 1
 }
 
-switch() {  # switch NAME BINARY START_SCRIPT OTHER_BINARY RECORD
-    name=$1 on=$2 script=$3 off=$4 record=$5
-    [ -f "$on" ] || die "$name isn't installed. Install it with the OpenCreator Installer (touchscreen setting)."
+ready() {  # before anything changes
     [ -n "$OC_ROOT" ] || [ "$(id -u)" -eq 0 ] || die "run it as root"
     ! printing || die "a print is running; switch after it ends"
-    [ ! -f "$off" ] || chmod 644 "$off"
+}
+
+# The latest release, with the settings and translations opencreator-fs has for it,
+# as the OpenCreator Installer sets it up.
+install_happy() {
+    src=$OC_ROOT/usr/data/opencreator/opencreator-fs/fs/usr/data/happyscreen
+    [ -f "$src/happyscreen.cfg" ] ||
+        die "HappyScreen isn't installed, and this OpenCreator is too old to add it. Update OpenCreator, or use the OpenCreator Installer (touchscreen setting)."
+    echo "Downloading HappyScreen from https://github.com/$HAPPY_REPO/releases"
+    url=https://github.com/$HAPPY_REPO/releases/latest/download/happyscreen
+    # it redirects to .../releases/download/TAG/happyscreen
+    tag=$(curl -fsS -m 30 -o /dev/null -w '%{redirect_url}' "$url") || tag=
+    case $tag in
+        */releases/download/*) tag=${tag%/*} tag=${tag##*/} ;;
+        *) die "could not find a HappyScreen release; check the printer's internet connection. Nothing was changed." ;;
+    esac
+    mkdir -p "$HAPPY_DIR/languages" || die "could not create $HAPPY_DIR"
+    if ! curl -fsSL --retry 3 -o "$HAPPY.new" "$url" ||
+        [ "$(dd if="$HAPPY.new" bs=1 skip=1 count=3 2>/dev/null)" != ELF ]; then
+        rm -f "$HAPPY.new"
+        die "could not download HappyScreen $tag. Nothing was changed."
+    fi
+    [ -f "$HAPPY.cfg" ] || cp "$src/happyscreen.cfg" "$HAPPY.cfg"
+    set +f
+    cp "$src"/languages/* "$HAPPY_DIR/languages/"
+    set -f
+    # Moonraker's update manager reads the installed version from here
+    printf '{"project_name": "happyscreen", "project_owner": "%s", "version": "%s", "asset_name": "happyscreen"}\n' \
+        "${HAPPY_REPO%%/*}" "$tag" > "$HAPPY_DIR/release_info.json"
+    conf=$OC_ROOT/usr/data/opencreator/klipper/config/moonraker.conf
+    if [ -f "$conf" ] && ! grep -q '^\[update_manager happyscreen\]' "$conf"; then
+        printf '\n[update_manager happyscreen]\ntype: executable\nchannel: stable\nrepo: %s\npath: /usr/data/happyscreen\nis_system_service: False\n' \
+            "$HAPPY_REPO" >> "$conf"
+    fi
+    mv "$HAPPY.new" "$HAPPY"  # last: from here on it is installed
+    echo "HappyScreen $tag installed."
+}
+
+switch() {  # switch NAME BINARY START_SCRIPT RECORD
+    name=$1 on=$2 script=$3 record=$4
+    [ -f "$on" ] || die "$name isn't installed. Install it with the OpenCreator Installer (touchscreen setting)."
+    ready
+    for off in "$HAPPY" "$GRUMPY" "$HELIX"; do
+        [ "$off" = "$on" ] || [ ! -f "$off" ] || chmod 644 "$off"
+    done
     chmod 755 "$on"
-    stop $GRUMPY_PROCS $HELIX_PROCS
+    stop $HAPPY_PROCS $GRUMPY_PROCS $HELIX_PROCS
     # The installer records the choice; a later install or update keeps it
     if [ -f "$INSTALL_STATE" ]; then
         sed -i "s/\"touchscreen\": *\"[^\"]*\"/\"touchscreen\": \"$record\"/" "$INSTALL_STATE"
@@ -94,17 +145,25 @@ switch() {  # switch NAME BINARY START_SCRIPT OTHER_BINARY RECORD
 
 case "${1:-}" in
     "" | status) status ;;
+    happy | happyscreen)
+        if [ ! -f "$HAPPY" ]; then
+            ready
+            install_happy
+        fi
+        switch HappyScreen "$HAPPY" "$SCRIPTS/42-happyscreen.sh" happy ;;
     grumpy | grumpyscreen)
-        switch GrumpyScreen "$GRUMPY" "$SCRIPTS/40-grumpyscreen.sh" "$HELIX" yes ;;
+        switch GrumpyScreen "$GRUMPY" "$SCRIPTS/40-grumpyscreen.sh" yes ;;
     helix | helixscreen)
-        # 256 MB printers: HelixScreen's extra ~60 MB may run them out of
-        # memory. Allowed only when asked for with --force.
+        # 256 MB printers running Klipper: HelixScreen's extra ~60 MB may run
+        # them out of memory. Allowed only when asked for with --force.
+        # Tunneled, Klipper and Moonraker run on the SBC, so it fits.
         kb=$(awk '/^MemTotal:/ { print $2; exit }' /proc/meminfo 2>/dev/null)
-        if [ -n "$kb" ] && [ "$kb" -lt 393216 ]; then
+        tunneled=$(grep -c '"mode": *"tunnel"' "$INSTALL_STATE" 2>/dev/null) || tunneled=0
+        if [ -n "$kb" ] && [ "$kb" -lt 393216 ] && [ "$tunneled" = 0 ]; then
             [ "${2:-}" = --force ] ||
                 die "this printer has $((kb / 1024)) MB of RAM; HelixScreen is meant for 512 MB printers and may run it out of memory (freezes, MCU shutdowns). To switch anyway: oc-switchscreen helix --force"
             echo "oc-switchscreen: HelixScreen on a $((kb / 1024)) MB printer: not recommended." >&2
         fi
-        switch HelixScreen "$HELIX" "$SCRIPTS/41-helixscreen.sh" "$GRUMPY" helix ;;
-    *) echo "usage: oc-switchscreen [grumpy | helix [--force]]" >&2; exit 2 ;;
+        switch HelixScreen "$HELIX" "$SCRIPTS/41-helixscreen.sh" helix ;;
+    *) echo "usage: oc-switchscreen [happy | grumpy | helix [--force]]" >&2; exit 2 ;;
 esac

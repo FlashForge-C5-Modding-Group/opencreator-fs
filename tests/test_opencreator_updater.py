@@ -210,6 +210,60 @@ class UpdaterTest(unittest.TestCase):
         self.updater().repair_save_config()          # one block: nothing to do
         self.assertEqual(self.live().read_bytes(), V2 + SAVE)
 
+    def heaters(self, mpc, saved):
+        """A printer.cfg like ours: MPC in an include, PID only in SAVE_CONFIG."""
+        plain = b"[include mpc.cfg]\n\n[extruder]\n#control: pid\npin: a\n\n[extruder1]\npin: b\n"
+        block = up.SAVE_HEADER.encode()
+        for name in ("extruder", "extruder1"):
+            block += ("#*# [%s]\n" % name).encode() + saved + b"#*#\n"
+        blocks = b"".join(b"%s[%s]\n%scontrol: mpc\n" % (p, n, p) for n in (b"extruder", b"extruder1")
+                          for p in (b"" if mpc else b"#",))
+        return {"printer": plain + b"\n" + block, "mpc": blocks}
+
+    PID = b"#*# control = pid\n#*# pid_kp = 24.1\n#*# pid_ki = 4.2\n#*# pid_kd = 33.8\n"
+    MPC = b"#*# pid_kp = 21.0\n#*# pid_ki = 3.0\n#*# pid_kd = 37.0\n#*# block_heat_capacity = 7.2\n"
+
+    def test_mpc_turned_off_again_goes_back_to_pid(self):
+        self.commit(**self.heaters(True, self.PID))
+        self.run_merge(); self.updater().record_success([])
+        calibrated = self.heaters(True, self.MPC)["printer"]     # saving took the control away
+        self.live("printer").write_bytes(calibrated)
+        u = self.updater()
+        u.repair_heater_control()                                # MPC is on: nothing is wrong
+        self.assertEqual(self.live("printer").read_bytes(), calibrated)
+        self.commit(**self.heaters(False, self.PID))
+        self.assertEqual(self.run_merge(u), (True, []))
+        u.repair_heater_control()
+        fixed = self.live("printer").read_bytes()
+        # their own coefficients stay, and so does what MPC measured
+        self.assertEqual(fixed, self.heaters(False, b"#*# control = pid\n" + self.MPC)["printer"])
+        self.assertEqual((self.config / "printer.cfg.before-control-fix").read_bytes(), calibrated)
+        u.repair_heater_control()
+        self.assertEqual(self.live("printer").read_bytes(), fixed)
+
+    def test_heater_control_is_left_alone_where_it_is_set(self):
+        self.commit(**self.heaters(False, self.PID))
+        own = b"[extruder]\ncontrol: watermark\n\n[include mine/*.cfg]\n"
+        (self.config / "mine").mkdir()
+        (self.config / "mine" / "a.cfg").write_bytes(b"[extruder1]\ncontrol = pid\n")
+        for live in (own, self.heaters(False, self.PID)["printer"], b"[printer]\nx: 1\n"):
+            self.live("printer").write_bytes(live)
+            self.updater().repair_heater_control()
+            self.assertEqual(self.live("printer").read_bytes(), live)
+
+    def test_heater_control_without_a_save_config_block(self):
+        self.commit(**self.heaters(False, self.PID))
+        whole = self.heaters(False, self.PID)["printer"]
+        self.live("printer").write_bytes(up.normalize(whole))
+        self.live("mpc").write_bytes(self.heaters(False, self.PID)["mpc"])
+        self.updater().repair_heater_control()
+        fixed = self.live("printer").read_bytes()
+        self.assertIn(b"\n" + up.SAVE_HEADER.encode(), fixed)
+        self.assertEqual(up.Updater._saved_options(fixed), up.Updater._saved_options(whole))
+        # one other line in the block and Klipper ignores all of it
+        block = fixed[fixed.index(up.SAVE_HEADER.encode()):].decode().rstrip("\n").split("\n")
+        self.assertTrue(all(l == "#*#" or l.startswith("#*# ") for l in block), block)
+
     def test_urgent_flag_counts_until_applied(self):
         self.commit(p=V1)
         u = self.updater()
@@ -454,12 +508,21 @@ class OverlayTest(unittest.TestCase):
         src = self.tmp / "clone" / "fs" / "usr" / "data" / "grumpyscreen" / "languages"
         src.mkdir(parents=True)
         (src / "de.json").write_text('{"name": "Deutsch"}')
+        happy = src.parents[1] / "happyscreen" / "languages"
+        happy.mkdir(parents=True)
+        (happy / "ja-22.bin").write_bytes(b"\x00font")
+        s.happyscreen = self.tmp / "happyscreen"
         s.sync_loopscript()
         self.assertFalse(s.grumpyscreen.exists())  # not installed: left alone
         s.grumpyscreen.mkdir()
         (s.grumpyscreen / "grumpyscreen").write_bytes(b"\x7fELF")
         s.sync_loopscript()
         self.assertEqual((s.grumpyscreen / "languages" / "de.json").read_text(), '{"name": "Deutsch"}')
+        self.assertFalse(s.happyscreen.exists())
+        s.happyscreen.mkdir()
+        (s.happyscreen / "happyscreen").write_bytes(b"\x7fELF")
+        s.sync_loopscript()
+        self.assertEqual((s.happyscreen / "languages" / "ja-22.bin").read_bytes(), b"\x00font")
 
     def test_switchscreen_command_executable(self):
         # /opt/bin/oc-switchscreen links to it, so it must run by name

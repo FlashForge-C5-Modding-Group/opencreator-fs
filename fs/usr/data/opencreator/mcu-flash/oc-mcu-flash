@@ -51,6 +51,10 @@ resume() {
 trap resume EXIT INT TERM HUP
 
 say "flashing from $DIR: ${names:-}${names:+ }$([ -f "$DIR/mainBoardGD.hex" ] && echo mainboard)"
+# A heater left on gets no updates while Klippy is paused, and its board shuts
+# down until a FIRMWARE_RESTART
+curl -s -m 10 -X POST "$MR/printer/gcode/script?script=TURN_OFF_HEATERS" > /dev/null
+sleep 1
 # The wake script would release the boards from their boot stage
 [ -n "$WAKE" ] && kill -STOP $WAKE
 if [ -n "$names" ]; then

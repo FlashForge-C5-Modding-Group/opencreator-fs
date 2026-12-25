@@ -37,6 +37,7 @@ class NotowerArmingTests(unittest.TestCase):
             NOTOWER + "VARIABLE=temps VALUE=[220.0,220.0,240.0,220.0]",
             NOTOWER + "VARIABLE=densities VALUE=[0.0,0.0,1.27,0.0]",
             NOTOWER + "VARIABLE=retracts VALUE=[0.0,0.0,0.0,0.0]",
+            NOTOWER + "VARIABLE=flows VALUE=[0.0,0.0,0.0,0.0]",
             NOTOWER + "VARIABLE=armed VALUE=1",
         ])
         armed = out.index(NOTOWER + "VARIABLE=armed VALUE=1")
@@ -55,6 +56,12 @@ class NotowerArmingTests(unittest.TestCase):
                      "HOTEND": "220", "POOP": "0.05",
                      "RETRACT0": "3", "RETRACT2": "2.5"})
         self.assertIn(NOTOWER + "VARIABLE=retracts VALUE=[3.0,0.0,2.5,0.0]", out)
+
+    def test_slicer_flow_limits_are_stored_per_tool(self):
+        out = start({"TOOL": "0", "TOOLS": "0", "USED_TOOLS": "0,2",
+                     "HOTEND": "220", "POOP": "0.05",
+                     "FLOW0": "15", "FLOW2": "3.5"})
+        self.assertIn(NOTOWER + "VARIABLE=flows VALUE=[15.0,0.0,3.5,0.0]", out)
 
     def test_single_tool_or_no_poop_never_arms(self):
         for params in ({"TOOL": "1", "TOOLS": "1", "HOTEND": "220", "POOP": "2"},
@@ -149,9 +156,22 @@ class NotowerPurgeTests(unittest.TestCase):
                          retracts=[3.0, 0.0, 3.0, 3.0])
         self.assertIn("G1 E-1.0 F1200", out)
 
-    def test_wipes_after_the_retract_when_kalico_has_the_wipe(self):
+    def test_purges_at_the_slicers_flow_for_that_tool(self):
+        out = self.purge(230.0, grams=1.0, temps=[0.0, 230.0, 0.0, 0.0],
+                         flows=[0.0, 5.0, 0.0, 0.0])
+        # 5 mm3/s over 2.40528 mm2 of filament is 2.08 mm/s: F125 (mm/min)
+        self.assertTrue(all(line.endswith(" F125") for line in out
+                            if line.startswith("G1 E") and "E-" not in line))
+
+    def test_tool_without_a_slicer_flow_keeps_variable_flow(self):
+        out = self.purge(230.0, grams=1.0, temps=[0.0, 230.0, 0.0, 0.0],
+                         flows=[8.0, 0.0, 8.0, 8.0])
+        self.assertTrue(all(line.endswith(" F249") for line in out
+                            if line.startswith("G1 E") and "E-" not in line))
+
+    def test_wipe_1_wipes_after_the_retract(self):
         out = self.purge(230.0, commands=("C5_PURGE_WIPE_NOW",), grams=1.0,
-                         temps=[0.0, 230.0, 0.0, 0.0])
+                         temps=[0.0, 230.0, 0.0, 0.0], wipe=1)
         retract = out.index("G1 E-1.0 F1200")
         self.assertEqual(out[retract:retract + 4], [
             "G1 E-1.0 F1200", "C5_PURGE_WIPE_NOW",
@@ -159,14 +179,20 @@ class NotowerPurgeTests(unittest.TestCase):
 
     def test_purge_fan_off_lets_the_purge_curl_then_the_wipe_cools_it(self):
         out = self.purge(230.0, commands=("C5_PURGE_WIPE_NOW",), grams=1.0,
-                         temps=[0.0, 230.0, 0.0, 0.0], purge_fan=0.0)
+                         temps=[0.0, 230.0, 0.0, 0.0], purge_fan=0.0, wipe=1)
         first_move = next(i for i, line in enumerate(out) if line.startswith("G1 E"))
         self.assertEqual(out[first_move - 1], "SET_FAN_SPEED FAN=fanM106 SPEED=0")
         self.assertNotIn("SET_FAN_SPEED FAN=fanM106 SPEED=1", out)
         self.assertLess(out.index("G1 E-1.0 F1200"), out.index("C5_PURGE_WIPE_NOW"))
 
+    def test_no_wipe_by_default(self):
+        out = self.purge(230.0, commands=("C5_PURGE_WIPE_NOW",), grams=1.0,
+                         temps=[0.0, 230.0, 0.0, 0.0])
+        self.assertNotIn("C5_PURGE_WIPE_NOW", out)
+
     def test_no_wipe_command_on_an_older_kalico(self):
-        out = self.purge(230.0, grams=1.0, temps=[0.0, 230.0, 0.0, 0.0])
+        out = self.purge(230.0, grams=1.0, temps=[0.0, 230.0, 0.0, 0.0],
+                         wipe=1)
         self.assertNotIn("C5_PURGE_WIPE_NOW", out)
 
     def test_current_target_without_a_print_temperature(self):

@@ -62,6 +62,11 @@ zero; `toolchange_sensor_settle_ms` (50) gives the dock and mount switches
 time to settle before each check. `M400`, synchronous motor commands, and
 post-move dock/grab switch verification remain.
 
+Before travelling, a tool change lowers the bed to `safe_z` (10 mm). In a
+print sliced by object, it lowers the bed further, to the tallest part printed
+so far plus `by_object_z_clearance` (2 mm, the same margin PAUSE uses), so the
+head clears finished objects on its way to the docks and back.
+
 A change stops about six times to check switches, and the first move after
 each stop is scheduled `toolchange_start_delay` seconds ahead (0.1; the
 toolhead default is 0.25). The klippy log has one line per change with the
@@ -91,7 +96,7 @@ any client that shows Klipper prompts can answer it.
 | Bed Heat Soak | Do you want bed heat soaking enabled? | No / Yes | Sets the `bed_soak` switch |
 | Offsets and docking | Where the offsets come from, and the calibration commands if they're off | Next | Next page |
 | VFA compensation | Recommends recalibrating VFA once, what it does, and where to run it (VFA, under Calibrations) | Next | Next page; nothing runs |
-| Thank you! | Thanks for using OpenCreator, Public Beta 0.1.0, and the Discord link, https://discord.gg/RsdkqDtfww | Finish | Closes the dialog |
+| Thank you! | Thanks for using OpenCreator, Public Beta 0.2.0, and the Discord link, https://discord.gg/RsdkqDtfww | Finish | Closes the dialog |
 
 **Clog Detection.** With it on, a tool's filament wheel (`fm_exN`) stopping
 while that tool is printing and its filament switch still sees filament
@@ -447,7 +452,7 @@ and runtime G-code offsets. Partial Z results are not kept if XY probing fails.
 
 Fluidd's Fans & Outputs panel shows the virtual output pins **flow_calibration**,
 **purge**, **purge_line**, **bed_leveling**, **bed_soak**, **clog_detection**,
-**lower_bed_on_end**, **dock_on_cancel**, **park_carriage_on_end**, **purge_wipe** (see Purge wipe),
+**lower_bed_on_end**, **dock_on_cancel**, **gentle_toolchange**, **park_carriage_on_end**, **purge_wipe** (see Purge wipe),
 **quiet_mode**,
 **startup_tune**, and
 **print_start_tune** controls as on/off switches (plus **chamber_heat_fan_full** on the Pro,
@@ -482,6 +487,12 @@ Its startup default and travel speed are `lower_bed_on_end_default` and `lower_b
 print. Off makes `CANCEL_PRINT` call `C5_PRINT_STOP DOCK=0`, which leaves the
 attached tool on the head and skips carriage parking; heaters and fans still
 turn off, and a normal print end uses the default `DOCK=1` so it still docks.
+**gentle_toolchange** (default off,
+`C5_MISC_GENTLE_TOOLCHANGE_ON`/`_OFF`) makes tool changes softer, about 4
+seconds instead of 3. It caps the speeds between and into the docks and the
+acceleration at `gentle_toolchange_speed`, `gentle_toolchange_contact_speed` and
+`gentle_toolchange_accel`, needs no restart, and can be switched during a print:
+the next change uses it.
 **park_carriage_on_end** (default off,
 `C5_MISC_PARK_CARRIAGE_ON_END_ON`/`_OFF`) runs `C5_PARK_CARRIAGE` after the print-end dock: the
 empty carriage moves inboard of the docks, then to `park_x`/`park_y` (back left,
@@ -744,7 +755,8 @@ the modules before configuring feeder hardware that needs them.
 The **purge_wipe** switch (default off, `C5_MISC_PURGE_WIPE_ON`/`_OFF`,
 `purge_wipe_default` in `printer.creator5.cfg`) wipes the nozzle on a pad beside
 the purge spot after every `C5_TOOL_PURGE`: print start, filament load, runout
-continue and resume, and after every notower purge (`C5_PURGE_WIPE_NOW`). It needs a wiper pad fixed to the frame next to the purge
+continue and resume. Notower purges skip it unless `variable_wipe` in
+`[gcode_macro _OC_NOTOWER]` is 1 (`C5_PURGE_WIPE_NOW`). It needs a wiper pad fixed to the frame next to the purge
 spot, such as the Creator 5 wiper mod at X265
 ([OC Purge Bin with Wiper](https://makerworld.com/en/models/3706096-oc-purge-bin-with-wiper-for-creator5)
 on MakerWorld). Stock printers have none, so leave it off without one.
