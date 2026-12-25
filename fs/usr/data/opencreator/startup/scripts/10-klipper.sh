@@ -48,10 +48,31 @@ PLUGINS=/usr/data/opencreator/plugin-manager/oc-plugin
 [ -d /opt/bin ] && [ -f "$PLUGINS" ] && ln -sf "$PLUGINS" /opt/bin/oc-plugin
 [ -d /opt/bin ] && ln -sf /usr/data/opencreator/startup/commands/oc-switchscreen /opt/bin/oc-switchscreen
 
+# Your own Klipper config: every .cfg in custom/klipper is included last, after
+# the plugins, so its values win over the shipped files without editing them.
+# Checked before every start, after the plugin manager has added its own line,
+# so ours stays below it. Nothing else in printer.cfg is changed.
+custom_klipper() {
+    cfg=$OC/config/printer.cfg
+    mkdir -p "$OC/config/custom/klipper"
+    [ -f "$cfg" ] || return 0
+    grep -q '^[[:space:]]*\[include custom/klipper/\*\.cfg\][[:space:]]*$' "$cfg" && return 0
+    # Above the SAVE_CONFIG block, as oc-plugin does; at the end without one
+    awk -v inc='[include custom/klipper/*.cfg]' '
+        !done && /^#\*# </ { if (prev !~ /^[[:space:]]*$/) print ""; print inc; print ""; done = 1 }
+        { print; prev = $0 }
+        END { if (!done) { if (prev !~ /^[[:space:]]*$/) print ""; print inc } }
+    ' "$cfg" > "$cfg.oc-new" &&
+        grep -qxF '[include custom/klipper/*.cfg]' "$cfg.oc-new" && mv "$cfg.oc-new" "$cfg" &&
+        log_launcher "printer.cfg: added [include custom/klipper/*.cfg]"
+    rm -f "$cfg.oc-new"
+}
+
 while true; do
     if [ -x "$KPY" ]; then
         # Plugin modules and configs, redone before every start (Fluidd updates plugins with git pull)
         [ -f "$PLUGINS" ] && sh "$PLUGINS" sync --only klipper >> "$LAUNCHER_LOG" 2>&1
+        custom_klipper
         log_launcher "Klippy is starting..."
 
         $NICE "$KPY" "$OC/klipper/klippy/klippy.py" "$OC/config/printer.cfg" -l "$OC/logs/printer.log" -a /tmp/uds
