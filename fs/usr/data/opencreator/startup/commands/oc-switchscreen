@@ -4,6 +4,8 @@
 #   oc-switchscreen happy      turn HappyScreen on (recommended); downloads its latest
 #                              release if it isn't installed
 #   oc-switchscreen grumpy     turn GrumpyScreen on
+#   oc-switchscreen update     bring HappyScreen to its latest release (oc-tunneled runs
+#                              this; elsewhere Moonraker's update manager does it)
 #   oc-switchscreen helix      turn HelixScreen on (--force on 256 MB printers running
 #                              Klipper themselves)
 # One screen at a time, as the installer sets it up: 40-grumpyscreen.sh,
@@ -84,22 +86,35 @@ ready() {  # before anything changes
     ! printing || die "a print is running; switch after it ends"
 }
 
+# Entware's curl where there is one: FlashForge's has no certificates for HTTPS, and
+# is found first outside a login shell. FlashForge's LD_LIBRARY_PATH breaks Entware's.
+fetch() {
+    curl=curl
+    [ ! -x "$OC_ROOT/opt/bin/curl" ] || curl=$OC_ROOT/opt/bin/curl
+    (unset LD_LIBRARY_PATH; "$curl" -fsS "$@")
+}
+
+# Sets url and tag to the latest release's.
+latest_happy() {
+    url=https://github.com/$HAPPY_REPO/releases/latest/download/happyscreen
+    # it redirects to .../releases/download/TAG/happyscreen
+    tag=$(fetch -m 30 -o /dev/null -w '%{redirect_url}' "$url") || tag=
+    case $tag in
+        */releases/download/*) tag=${tag%/*} tag=${tag##*/} ;;
+        *) die "could not find a HappyScreen release; check the printer's internet connection. Nothing was changed." ;;
+    esac
+}
+
 # The latest release, with the settings and translations opencreator-fs has for it,
 # as the OpenCreator Installer sets it up.
 install_happy() {
     src=$OC_ROOT/usr/data/opencreator/opencreator-fs/fs/usr/data/happyscreen
     [ -f "$src/happyscreen.cfg" ] ||
         die "HappyScreen isn't installed, and this OpenCreator is too old to add it. Update OpenCreator, or use the OpenCreator Installer (touchscreen setting)."
-    echo "Downloading HappyScreen from https://github.com/$HAPPY_REPO/releases"
-    url=https://github.com/$HAPPY_REPO/releases/latest/download/happyscreen
-    # it redirects to .../releases/download/TAG/happyscreen
-    tag=$(curl -fsS -m 30 -o /dev/null -w '%{redirect_url}' "$url") || tag=
-    case $tag in
-        */releases/download/*) tag=${tag%/*} tag=${tag##*/} ;;
-        *) die "could not find a HappyScreen release; check the printer's internet connection. Nothing was changed." ;;
-    esac
+    latest_happy
+    echo "Downloading HappyScreen $tag from https://github.com/$HAPPY_REPO/releases"
     mkdir -p "$HAPPY_DIR/languages" || die "could not create $HAPPY_DIR"
-    if ! curl -fsSL --retry 3 -o "$HAPPY.new" "$url" ||
+    if ! fetch -L --retry 3 -o "$HAPPY.new" "$url" ||
         [ "$(dd if="$HAPPY.new" bs=1 skip=1 count=3 2>/dev/null)" != ELF ]; then
         rm -f "$HAPPY.new"
         die "could not download HappyScreen $tag. Nothing was changed."
@@ -116,8 +131,22 @@ install_happy() {
         printf '\n[update_manager happyscreen]\ntype: executable\nchannel: stable\nrepo: %s\npath: /usr/data/happyscreen\nis_system_service: False\n' \
             "$HAPPY_REPO" >> "$conf"
     fi
+    # An update keeps the screen on or off, whichever it was
+    if [ -x "$HAPPY" ]; then chmod 755 "$HAPPY.new"; else chmod 644 "$HAPPY.new"; fi
     mv "$HAPPY.new" "$HAPPY"  # last: from here on it is installed
     echo "HappyScreen $tag installed."
+}
+
+update_happy() {
+    [ -f "$HAPPY" ] || die "HappyScreen isn't installed; oc-switchscreen happy installs it"
+    ready
+    latest_happy
+    have=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$HAPPY_DIR/release_info.json" 2>/dev/null)
+    if [ "$have" = "$tag" ]; then
+        echo "HappyScreen: already up to date ($tag)"
+        return
+    fi
+    install_happy  # a running one notices the new file and restarts itself
 }
 
 switch() {  # switch NAME BINARY START_SCRIPT RECORD
@@ -151,6 +180,7 @@ case "${1:-}" in
             install_happy
         fi
         switch HappyScreen "$HAPPY" "$SCRIPTS/42-happyscreen.sh" happy ;;
+    update) update_happy ;;
     grumpy | grumpyscreen)
         switch GrumpyScreen "$GRUMPY" "$SCRIPTS/40-grumpyscreen.sh" yes ;;
     helix | helixscreen)
@@ -165,5 +195,5 @@ case "${1:-}" in
             echo "oc-switchscreen: HelixScreen on a $((kb / 1024)) MB printer: not recommended." >&2
         fi
         switch HelixScreen "$HELIX" "$SCRIPTS/41-helixscreen.sh" helix ;;
-    *) echo "usage: oc-switchscreen [happy | grumpy | helix [--force]]" >&2; exit 2 ;;
+    *) echo "usage: oc-switchscreen [happy | grumpy | helix [--force] | update]" >&2; exit 2 ;;
 esac

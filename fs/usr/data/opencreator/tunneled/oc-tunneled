@@ -2,6 +2,7 @@
 # oc-tunneled: pull opencreator-fs and update OpenCreator's own files on a
 # tunneled printer, where no Moonraker or updater runs on the SoC. New MCU
 # firmware is queued for the next power-on; oc-tunneled --no-mcu leaves it out.
+# HappyScreen, if installed, is brought to its latest release.
 # See config-docs/UPDATER.md.
 REPO=/usr/data/opencreator/opencreator-fs
 UPDATER=/usr/data/opencreator/startup/opencreator_updater.py
@@ -95,9 +96,22 @@ if [ -d "$BRIDGE" ]; then
     fi
 fi
 
-for py in /usr/data/python-hf/bin/python3 /opt/bin/python3; do
-    [ -x "$py" ] && exec "$py" "$UPDATER" soc --tunneled --stdout "$@"
-done
-# The printer's own Python (tunneled installs from before python-hf was installed there) needs
-# its own, OpenSSL's and libffi's library folders; git, run from it, doesn't mind.
-LD_LIBRARY_PATH=/usr/prog/Python-3.8.2/lib:/usr/prog/openssl-1.0.2d/lib:/usr/prog/libffi-3.4.4/lib exec /usr/prog/Python-3.8.2/bin/python3 "$UPDATER" soc --tunneled --stdout "$@"
+run_updater() {
+    for py in /usr/data/python-hf/bin/python3 /opt/bin/python3; do
+        [ -x "$py" ] || continue
+        "$py" "$UPDATER" soc --tunneled --stdout "$@"
+        return
+    done
+    # The printer's own Python (tunneled installs from before python-hf was installed there) needs
+    # its own, OpenSSL's and libffi's library folders; git, run from it, doesn't mind.
+    LD_LIBRARY_PATH=/usr/prog/Python-3.8.2/lib:/usr/prog/openssl-1.0.2d/lib:/usr/prog/libffi-3.4.4/lib \
+        /usr/prog/Python-3.8.2/bin/python3 "$UPDATER" soc --tunneled --stdout "$@"
+}
+run_updater "$@"
+result=$?
+
+# The SBC's Moonraker can't update the screen on this side.
+if [ -f /usr/data/happyscreen/happyscreen ]; then
+    sh /usr/data/opencreator/startup/commands/oc-switchscreen update || result=1
+fi
+exit $result

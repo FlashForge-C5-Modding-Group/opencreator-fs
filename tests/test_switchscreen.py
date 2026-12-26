@@ -91,6 +91,30 @@ class SwitchScreenTest(unittest.TestCase):
         shutil.rmtree(self.oc / "opencreator-fs")
         self.assertIn("too old", self.run_it("happy").stderr)
 
+    def test_update(self):
+        folder = self.data / "happyscreen"
+        self.assertIn("isn't installed", self.run_it("update").stderr)
+        self.assertFalse(self.bins["happy"].exists())
+        for mode, on in ((0o755, ["happy", "grumpy"]), (0o644, ["grumpy"])):
+            self.add("happy", mode)
+            (folder / "happyscreen.cfg").write_text("mine\n")
+            (folder / "release_info.json").write_text('{"version": "1.2.2"}\n')
+            for release in ("none", "html"):
+                self.assertEqual(self.run_it("update", release=release).returncode, 1)
+                self.assertEqual(json.loads((folder / "release_info.json").read_text())["version"], "1.2.2")
+                self.assertEqual(self.on(), on)
+            before = self.bins["happy"].stat().st_ino
+            r = self.run_it("update")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertNotEqual(self.bins["happy"].stat().st_ino, before)
+            self.assertEqual(self.on(), on)
+            self.assertEqual(json.loads((folder / "release_info.json").read_text())["version"], "1.2.3")
+            self.assertEqual((folder / "happyscreen.cfg").read_text(), "mine\n")
+            self.assertEqual(self.recorded(), "yes")
+            downloads = (self.root / "urls").read_text()
+            self.assertIn("already up to date", self.run_it("update").stdout)
+            self.assertEqual((self.root / "urls").read_text(), downloads)
+
     def test_status_names_all_three(self):
         out = self.run_it().stdout
         self.assertIn("HappyScreen:  missing", out)

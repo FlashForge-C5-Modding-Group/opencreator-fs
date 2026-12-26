@@ -265,7 +265,9 @@ Over SSH on the printer, `oc-tunneled`:
    `/usr/data/opencreator/mcu-flashed/`. Those notes decide what is new, since the SoC can't ask
    the boards while the tunnel uses them. Before the first one, the commit the installer flashed
    (`mcu-firmware.commit`) decides, and boards of unknown version are all flashed.
-   `oc-tunneled --no-mcu` skips this. Update Klipper on the SBC as well, so it matches.
+   `oc-tunneled --no-mcu` skips this. Update Klipper on the SBC as well, so it matches;
+5. brings HappyScreen, if it's installed, to its latest release (`oc-switchscreen update`), since the
+   SBC's Moonraker can't. The screen restarts itself.
 
 Klipper and its config are on the SBC, which has its own updater, so configs and Kalico are
 left alone. New startup scripts run from the next boot. `tunneled.sh` links the

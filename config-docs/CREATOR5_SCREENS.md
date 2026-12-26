@@ -26,7 +26,11 @@ oc-switchscreen            # which screen is on, and whether it's running
 oc-switchscreen happy      # HappyScreen on; downloads it first if it isn't installed
 oc-switchscreen grumpy     # GrumpyScreen on
 oc-switchscreen helix      # HelixScreen on (--force on a 256 MB printer)
+oc-switchscreen update     # HappyScreen to its latest release, whether it's on or off
 ```
+
+Moonraker's update manager updates HappyScreen when Klipper runs on the printer. On a tunneled printer
+`oc-tunneled` does, through `oc-switchscreen update`. The running screen restarts itself.
 
 It switches right away, no reboot needed, and the choice stays after a reboot. It:
 
