@@ -96,6 +96,16 @@ class PluginTest(unittest.TestCase):
         self.assertFalse((self.tmp / "plugins" / "clash").exists())
         self.assertFalse((self.tmp / "config" / "plugins" / "clash.cfg").exists())
 
+    def test_module_names_can_have_capitals(self):
+        other = self.tmp / "unit"
+        self.make_plugin(other, pid="unit", module="AFC_Hello.py")
+        self.assertEqual(self.run_cli("install", str(other), "--no-restart"), 0)
+        self.assertTrue((self.tmp / "klipper" / "klippy" / "plugins" / "AFC_Hello.py").is_symlink())
+        for bad in ("AFC-Hello.py", "AFC Hello.py", "AFC.Hello.py"):
+            self.make_plugin(self.tmp / "bad", pid="bad", module=bad)
+            with self.assertRaisesRegex(oc.PluginError, "module names"):
+                oc.load_manifest(str(self.tmp / "bad"))
+
     def test_never_replaces_files_it_did_not_make(self):
         own = self.tmp / "klipper" / "klippy" / "plugins" / "oc_hello.py"
         write(own, "# someone's own module\n")

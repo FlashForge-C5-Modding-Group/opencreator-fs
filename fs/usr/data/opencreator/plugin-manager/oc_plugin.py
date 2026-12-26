@@ -20,7 +20,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 MANIFEST = "opencreator-plugin.json"
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,40}$")
-MODULE_RE = re.compile(r"^[a-z0-9_]+\.py$")
+# Capitals too: a module is named like its config section, and AFC finds its units by "AFC_"
+MODULE_RE = re.compile(r"^[A-Za-z0-9_]+\.py$")
 KLIPPER_INCLUDE = "[include plugins/*.cfg]"
 MOONRAKER_INCLUDE = "[include plugins/moonraker/*.conf]"
 KEEP = "00-oc-plugins.conf"
@@ -238,7 +239,7 @@ def load_manifest(root):
         for rel in files:
             _inside(root, rel, key)
             if not MODULE_RE.match(os.path.basename(rel)):
-                raise PluginError("%s %r: module names are lowercase letters, digits and _ ending in .py"
+                raise PluginError("%s %r: module names are letters, digits and _ ending in .py"
                                   % (key, rel))
     for key in ("klipper_config", "moonraker_config"):
         if m.get(key) is not None:
