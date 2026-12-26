@@ -50,6 +50,10 @@ resume() {
 }
 trap resume EXIT INT TERM HUP
 
+# The flashers' output adds up: over 2 MB, only the last 1 MB is kept
+if [ "$(cat "$LOG" 2>/dev/null | wc -c)" -gt 2097152 ]; then
+    tail -c 1048576 "$LOG" > "$LOG.new" && mv "$LOG.new" "$LOG" || rm -f "$LOG.new"
+fi
 say "flashing from $DIR: ${names:-}${names:+ }$([ -f "$DIR/mainBoardGD.hex" ] && echo mainboard)"
 # A heater left on gets no updates while Klippy is paused, and its board shuts
 # down until a FIRMWARE_RESTART

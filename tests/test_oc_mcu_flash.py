@@ -73,6 +73,16 @@ esac
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.marker.exists())
 
+    def test_big_log_is_cut_to_its_end(self):
+        log = self.tmp / "flash.log"
+        for size, kept in ((1000000, 1000000), (3000000, 1048576)):
+            log.write_bytes(b"x" * (size - 4) + b"end\n")
+            self.flash("standby")
+            text = log.read_bytes()
+            self.assertEqual(text.index(b"end\n") + 4, kept)
+            self.assertIn(b"mainboard: flashed", text)
+            self.assertFalse((self.tmp / "flash.log.new").exists())
+
     def test_confirmed_idle_allows_mainboard_flash(self):
         result = self.flash("standby")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

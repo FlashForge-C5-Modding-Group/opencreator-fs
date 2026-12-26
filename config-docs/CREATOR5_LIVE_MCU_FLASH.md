@@ -10,7 +10,7 @@ FlashForge's own flashing tools from `/usr/prog/PROGRAM/control/<version>/`, the
 
 `DIR` holds any of `eBoard.hex`, `heaterBoard.hex`, `levelBoard.hex` and `mainBoardGD.hex` (the loose files
 from a Kalico build); only the boards with a file are flashed. Not during a print. Log:
-`/usr/data/logs/oc-mcu-flash.log`.
+`/usr/data/logs/oc-mcu-flash.log` (over 2 MB, the next flash keeps only its last 1 MB).
 
 ## How each board gets flashed
 
