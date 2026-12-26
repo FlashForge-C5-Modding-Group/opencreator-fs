@@ -382,6 +382,20 @@ print ends, pauses or is cancelled.
 - `NOZZLE_HOURS` shows the hours per head, e.g. `T0: 12.3 h`.
 - `RESET_NOZZLE_HOURS T=<0-3>` zeroes one head after its nozzle is swapped.
 
+## Maintenance reminder
+
+After 100 print hours a dialog lists what to clean and lubricate, in Fluidd,
+Mainsail and on the screen. It comes up within a minute after a print ends.
+
+- **Done** starts the count again. **Later** asks again after 10 more print hours,
+  or after the next print if Klipper was restarted.
+- `C5_MAINTENANCE` shows the dialog and the hours at any time.
+- `variable_every` in `[gcode_macro C5_MAINTENANCE]` (`printer.misc.cfg`) is the
+  number of print hours; `0` turns the reminder off.
+
+The count covers all heads and is kept as `c5_maintenance_seconds` in
+`c5_misc_variables.cfg`.
+
 ## Printing and AFC
 
 Virtual-SD jobs started through Moonraker/Mainsail or `SDCARD_PRINT_FILE`
