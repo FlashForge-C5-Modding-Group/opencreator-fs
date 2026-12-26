@@ -104,5 +104,27 @@ class VfaMacroTest(unittest.TestCase):
             run("VFA_MOTORS", state="printing")
 
 
+class CalibrateDialogTest(unittest.TestCase):
+    def dialog(self, x, y, setup_done=1, state="standby"):
+        text = CONFIG.read_text(encoding="utf-8")
+        gcode = text.split("[delayed_gcode _OC_VFA_RECALIBRATE_CHECK]\n", 1)[1].split("\n[", 1)[0]
+        gcode = gcode.split("gcode:\n", 1)[1]
+        return jinja2.Environment("{%", "%}", "{", "}").from_string(textwrap.dedent(gcode)).render(printer={
+            "mclib stepper_x": {"vfa_recalibrate": x}, "mclib stepper_y": {"vfa_recalibrate": y},
+            "save_variables": {"variables": {"c5_first_setup_done": setup_done}},
+            "print_stats": {"state": state}}).strip()
+
+    def test_names_the_motors_that_need_it(self):
+        both = self.dialog(True, True)
+        self.assertIn("CALIBRATE VFA: X and Y have no", both)
+        self.assertIn("Calibrate now|_MENU_RUN CMD=VFA_MOTORS|error", both)
+        self.assertIn("CALIBRATE VFA: Y has no", self.dialog(False, True))
+
+    def test_stays_away(self):
+        self.assertEqual(self.dialog(False, False), "")
+        self.assertEqual(self.dialog(True, True, setup_done=0), "")
+        self.assertEqual(self.dialog(True, True, state="printing"), "")
+
+
 if __name__ == "__main__":
     unittest.main()
