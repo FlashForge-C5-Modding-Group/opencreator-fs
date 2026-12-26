@@ -470,6 +470,31 @@ class PluginTest(unittest.TestCase):
         self.assertFalse((self.tmp / "klipper" / "klippy" / "plugins" / "oc_hello.py").exists())
         self.assertNotIn("plugins", (self.tmp / "config" / "printer.cfg").read_text())
 
+    def test_printer_only_plugin_is_refused_on_the_sbc(self):
+        entry = {"id": "hello", "url": str(self.src), "install_on": "printer", "requires": {"modes": ["soc", "sbc"]}}
+        self.set_requires(self.src, {"modes": ["soc", "sbc"]})
+        data = json.loads((self.src / oc.MANIFEST).read_text())
+        data["install_on"] = "printer"
+        (self.src / oc.MANIFEST).write_text(json.dumps(data))
+        with self.write_catalog([entry]):
+            with mock.patch.dict(os.environ, {"OC_HOST": "sbc"}):
+                for source in ("hello", str(self.src)):      # from the catalog, and from its own manifest
+                    with mock.patch("sys.stderr") as err:
+                        self.assertEqual(self.run_cli("install", source, "--no-restart"), 1)
+                    self.assertIn("runs on the printer itself", "".join(c.args[0] for c in err.write.call_args_list))
+                p = oc.Paths()
+                oc.load_catalog(p)
+                shown = oc.market_summaries(p)[0]
+                self.assertIn("(on the printer)", shown["label"])
+                self.assertTrue(any("not on the SBC" in line for line in shown["lines"]), shown)
+            with mock.patch.dict(os.environ, {"OC_TUNNELED": "1"}):
+                self.assertEqual(oc.Paths().host, "printer")
+                self.assertEqual(self.run_cli("install", str(self.src), "--no-restart"), 0)
+
+    def test_unknown_catalog_keys_are_ignored(self):
+        with self.write_catalog([{"id": "hello", "url": "u1", "install_on": "moon", "later": 1}]):
+            self.assertEqual([e["id"] for e in oc.load_catalog(oc.Paths())], ["hello"])
+
     def test_search_says_where_it_runs(self):
         entries = [{"id": "hello", "url": "u1", "requires": {"modes": ["soc"]}},
                    {"id": "other", "url": "u2"}]

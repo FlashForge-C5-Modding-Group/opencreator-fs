@@ -165,6 +165,8 @@ class Paths:
         self.logs = env("OC_PLUGIN_LOGS") or ("/tmp" if soc else os.path.join(self.plugins, ".logs"))
         self.tunneled = env("OC_TUNNELED", "1" if tunneled else "") == "1"
         self.mode = env("OC_INSTALL_MODE") or ("sbc" if tunneled or not soc else "soc")
+        # the machine oc-plugin runs on: the printer's own board (SoC or tunneled) or the SBC
+        self.host = env("OC_HOST") or ("printer" if soc or self.tunneled else "sbc")
         # tunneled: Moonraker is on the SBC; its address is found with `oc-plugin moonraker --find`
         self.url_file = os.path.join(self.plugins, ".moonraker-url")
         self.url = env("OC_MOONRAKER_URL") or (self.tunneled and _first_line(self.url_file)) or \
@@ -273,6 +275,8 @@ def load_manifest(root):
         raise PluginError("scripts can have install, update and uninstall")
     for which, rel in scripts.items():
         _inside(root, rel, "scripts %s" % which)
+    if m.get("install_on") not in (None, "printer"):
+        raise PluginError("install_on can only be printer")
     check_requires(m.setdefault("requires", {}))
     return m
 
@@ -351,13 +355,30 @@ def compat_problems(p, req, warn=True):
     return out
 
 
+def wrong_host(p, item):
+    """A plugin (manifest or catalog entry) for the printer's own board, while this is the SBC.
+    install_on isn't part of requires: older oc-plugins refuse a catalog with unknown keys there."""
+    return item.get("install_on") == "printer" and p.host == "sbc"
+
+
+def problems_here(p, item, warn=True):
+    """compat_problems for a manifest or catalog entry, plus being on the wrong machine."""
+    out = compat_problems(p, item["requires"], warn)
+    if wrong_host(p, item):
+        out.append("it runs on the printer itself; install it there over SSH, not on the SBC")
+    return out
+
+
 def runs_on(req):
     return req.get("modes") or ["soc", "sbc"]
 
 
-def runs_on_text(req):
-    """SoC, SBC, and when the plugin asks for more RAM, which printers that means."""
+def runs_on_text(item):
+    """SoC, SBC, where to install it, and when the plugin asks for more RAM, which printers that means."""
+    req = item["requires"]
     text = ", ".join(MODES[x] for x in runs_on(req))
+    if item.get("install_on") == "printer" and "sbc" in runs_on(req):
+        text += " (installed on the printer)"
     if req.get("memory_mb") == MEMORY_512:
         text += " on 512 MB printers only"
     return text
@@ -811,20 +832,24 @@ def market_summaries(p):
     out = []
     for e in sorted(_local_catalog(p), key=lambda e: (not e["official"], e.get("name", e["id"]).lower())):
         name = e.get("name", e["id"])
-        problems = compat_problems(p, e["requires"], warn=False)
+        problems = problems_here(p, e, warn=False)
         lines = ["Official plugin" if e["official"] else
                  "Unofficial: not made or checked by OpenCreator. Unofficial plugins can be dangerous and can prevent printing"]
         if e.get("author"):
             lines.append("By %s" % e["author"])
         if e.get("description"):
             lines.append(e["description"])
-        lines.append("Runs on: %s" % runs_on_text(e["requires"]))
+        lines.append("Runs on: %s" % runs_on_text(e))
         if e.get("note"):
             lines.append(e["note"])
         lines.append(e["url"])
         if e["id"] in have:
             label, color = "%s (installed)" % name, "secondary"
             lines.append("Installed. Update over SSH: oc-plugin update %s" % e["id"])
+        elif wrong_host(p, e) and len(problems) == 1:
+            label, color = "%s (on the printer)" % name, "error"
+            lines.append("Runs on the printer itself. Install it over SSH on the printer, not on the SBC: "
+                         "oc-plugin install %s" % e["id"])
         elif problems:
             label, color = "%s (incompatible)" % name, "error"
             lines.append("Doesn't run on this printer: %s" % "; ".join(problems))
@@ -1133,7 +1158,7 @@ def cmd_list(p, a):
             print("%-20s BROKEN  %s" % (os.path.basename(root), e))
             continue
         info = git_info(root)
-        problems = compat_problems(p, m["requires"], warn=False)
+        problems = problems_here(p, m, warn=False)
         print("%-20s %-10s %-9s %s%s%s" % (m["id"], m["version"], "disabled" if m["id"] in disabled else "enabled",
                                            m["name"], "  [%s@%s]" % (info["branch"], info["commit"]) if info else "",
                                            "  (incompatible: %s)" % "; ".join(problems) if problems else ""))
@@ -1146,7 +1171,7 @@ def cmd_install(p, a):
     if not os.path.isdir(src) and ID_RE.match(src):
         entry = catalog_entry(p, src)
         src, ref = entry["url"], ref or entry.get("ref")
-        problems = compat_problems(p, entry["requires"])
+        problems = problems_here(p, entry)
         if problems and not a.force:
             raise PluginError("not installed: %s (--force installs it anyway)" % "; ".join(problems))
         if not entry["official"]:
@@ -1166,11 +1191,12 @@ def cmd_install(p, a):
             args = ["clone"] + (["--branch", ref] if ref else []) + [src, stage]
             git(*args)
         m = load_manifest(stage)
-        problems = compat_problems(p, m["requires"], warn=entry is None)
+        problems = problems_here(p, m, warn=entry is None)
         if problems and not a.force:
             raise PluginError("not installed: %s (--force installs it anyway)" % "; ".join(problems))
         if p.tunneled and services_for(m):
-            print("warning: Klipper and Moonraker run on the SBC; this plugin's parts for them aren't used here")
+            print("warning: Klipper and Moonraker run on the SBC, so this plugin's parts for them aren't used here. "
+                  "For those, run this on the SBC: oc-plugin install %s" % (m["id"] if entry else a.source))
         dest = os.path.join(p.plugins, m["id"])
         if os.path.exists(dest):
             raise PluginError("%s is already installed; use oc-plugin update %s" % (m["id"], m["id"]))
@@ -1245,7 +1271,7 @@ def cmd_update(p, a):
         if git("rev-parse", "HEAD", cwd=root) != before:
             try:
                 m = load_manifest(root)
-                problems = compat_problems(p, m["requires"])
+                problems = problems_here(p, m)
                 if problems and not a.force:
                     raise PluginError("; ".join(problems))
             except PluginError as e:
@@ -1435,11 +1461,11 @@ def cmd_search(p, a):
             continue
         print("\n%s\n%s" % (heading, "-" * len(heading)))
         for e in group:
-            problems = compat_problems(p, e["requires"], warn=False)
+            problems = problems_here(p, e, warn=False)
             status = ("installed" if e["id"] in have else
                       "incompatible: " + "; ".join(problems) if problems else "")
             print("%-*s %-32s %s" % (w, e["id"], e.get("name", e["id"]), status))
-            print("%-*s runs on: %s" % (w, "", runs_on_text(e["requires"])))
+            print("%-*s runs on: %s" % (w, "", runs_on_text(e)))
             for key in ("description", "url", "note"):
                 if e.get(key):
                     print("%-*s %s" % (w, "", e[key]))
