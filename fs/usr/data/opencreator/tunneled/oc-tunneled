@@ -1,6 +1,7 @@
 #!/bin/sh
 # oc-tunneled: pull opencreator-fs and update OpenCreator's own files on a
-# tunneled printer, where no Moonraker or updater runs on the SoC.
+# tunneled printer, where no Moonraker or updater runs on the SoC. New MCU
+# firmware is queued for the next power-on; oc-tunneled --no-mcu leaves it out.
 # See config-docs/UPDATER.md.
 REPO=/usr/data/opencreator/opencreator-fs
 UPDATER=/usr/data/opencreator/startup/opencreator_updater.py
@@ -95,8 +96,8 @@ if [ -d "$BRIDGE" ]; then
 fi
 
 for py in /usr/data/python-hf/bin/python3 /opt/bin/python3; do
-    [ -x "$py" ] && exec "$py" "$UPDATER" soc --tunneled --stdout
+    [ -x "$py" ] && exec "$py" "$UPDATER" soc --tunneled --stdout "$@"
 done
 # The printer's own Python (tunneled installs from before python-hf was installed there) needs
 # its own, OpenSSL's and libffi's library folders; git, run from it, doesn't mind.
-LD_LIBRARY_PATH=/usr/prog/Python-3.8.2/lib:/usr/prog/openssl-1.0.2d/lib:/usr/prog/libffi-3.4.4/lib exec /usr/prog/Python-3.8.2/bin/python3 "$UPDATER" soc --tunneled --stdout
+LD_LIBRARY_PATH=/usr/prog/Python-3.8.2/lib:/usr/prog/openssl-1.0.2d/lib:/usr/prog/libffi-3.4.4/lib exec /usr/prog/Python-3.8.2/bin/python3 "$UPDATER" soc --tunneled --stdout "$@"

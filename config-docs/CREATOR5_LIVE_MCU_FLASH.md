@@ -50,4 +50,4 @@ skips their boot stage while a power-on doesn't.
   or reflashed by running `oc-mcu-flash` again or from USB.
 
 Tested live on a Creator 5 Pro: levelboard and mainboard reflashed with Klipper paused, and back to ready.
-SoC installs only; tunneled installs reach the boards through the socat bridge instead.
+SoC installs only; on a tunneled printer `oc-tunneled` queues the firmware for the next power-on (see `UPDATER.md`).

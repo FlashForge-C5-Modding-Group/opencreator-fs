@@ -925,6 +925,125 @@ class TunneledSyncTest(unittest.TestCase):
         self.assertFalse((self.tmp / "config").exists())
         self.assertEqual((self.oc / ".loopscript-commit").read_text().strip(), subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(self.fs), text=True).strip())
 
+    # ---- MCU firmware, queued for the next power-on
+    NAMES = ("eBoard.hex", "heaterBoard.hex", "levelBoard.hex", "mainBoardGD.hex")
+
+    def firmware(self, version, **files):
+        fw = self.fs / up.MCU_FIRMWARE_DIR
+        fw.mkdir(exist_ok=True)
+        for n in self.NAMES:
+            (fw / n).write_bytes(files.get(n.split(".")[0], b"first"))
+        (fw / "SHA256SUMS").write_text("".join("%s  %s\n" % (up.sha256(fw / n), n) for n in self.NAMES))
+        (fw / "VERSION").write_text(version + "\n")
+        self.s.control = self.tmp / "control"
+        for tool in ("IAPCommand", "ISPCommand"):
+            path = self.s.control / "1.3.0" / tool
+            path.parent.mkdir(parents=True, exist_ok=True)
+            # stand-in: flashes unless FAIL names the file
+            path.write_text('#!/bin/sh\necho "$1 $2" >> "%s"\n[ "$1" = "$FAIL" ] || echo sendFileSuccessful\n'
+                            % (self.tmp / "flashes").as_posix())
+
+    def marker(self, commit):
+        (self.oc / "mcu-firmware.commit").write_text(commit + "\n1.3.0 0\n")
+
+    def queued(self):
+        pending = self.oc / "mcu-flash-pending"
+        return sorted(p.name for p in pending.glob("*.hex")) if (pending / "flash.sh").exists() else []
+
+    def run_logged(self, **kw):
+        (self.tmp / "log").write_text("")
+        self.assertTrue(self.s.sync_tunneled(**kw))
+        return (self.tmp / "log").read_text()
+
+    def power_on(self, fail=""):
+        """tunneled.sh's part: run the queued script, on this test's folders."""
+        script = self.oc / "mcu-flash-pending" / "flash.sh"
+        text = script.read_text().replace("/usr/data/opencreator", self.oc.as_posix())
+        text = text.replace("/usr/data/logs", self.tmp.as_posix()).replace("/tmp/oc-mcu", (self.tmp / "t").as_posix())
+        script.write_text(text)
+        (self.tmp / "flashes").write_text("")
+        subprocess.run(["sh", str(script)], check=True, env=dict(os.environ, FAIL=fail))
+        return [line.split()[0] for line in (self.tmp / "flashes").read_text().splitlines()]
+
+    def test_no_firmware_folder_is_fine(self):
+        self.assertNotIn("MCU", self.run_logged())
+
+    def test_firmware_the_installer_flashed_isnt_flashed_again(self):
+        self.firmware("abc123def")
+        self.marker("abc123def4567890")
+        self.assertIn("already up to date", self.run_logged())
+        self.assertEqual(self.queued(), [])
+
+    def test_unknown_firmware_flashes_every_board(self):
+        self.firmware("abc123def")
+        self.assertIn("switch the printer off and on", self.run_logged())
+        self.assertEqual(self.queued(), sorted(self.NAMES))
+
+    def test_no_mcu(self):
+        self.firmware("abc123def")
+        self.assertNotIn("MCU", self.run_logged(mcu=False))
+        self.assertEqual(self.queued(), [])
+
+    @unittest.skipUnless(os.name == "posix", "runs the power-on script")
+    def test_only_changed_boards_after_the_first_flash(self):
+        self.marker("0ld0ld0ld")
+        self.firmware("abc123def")
+        self.run_logged()
+        self.assertIn("still waiting", self.run_logged())
+        self.assertEqual(self.power_on(), list(self.NAMES))
+        self.assertEqual(self.queued(), [])
+        self.assertIn("already up to date", self.run_logged())
+        self.firmware("fed321cba", mainBoardGD=b"second")
+        self.run_logged()
+        self.assertEqual(self.queued(), ["mainBoardGD.hex"])
+        self.assertEqual(self.power_on(), ["mainBoardGD.hex"])
+        self.assertIn("already up to date", self.run_logged())
+
+    @unittest.skipUnless(os.name == "posix", "runs the power-on script")
+    def test_a_board_that_failed_is_tried_again(self):
+        self.firmware("abc123def")
+        self.run_logged()
+        self.assertEqual(self.power_on("levelBoard.hex").count("levelBoard.hex"), 3)
+        # still queued, now for the one that's left
+        self.run_logged()
+        self.assertEqual(self.queued(), ["levelBoard.hex"])
+        for _ in range(4):
+            self.power_on("levelBoard.hex")
+        self.assertEqual(self.queued(), [])         # gave up after 3 boots
+        self.assertIn("the last flash failed", self.run_logged())
+        self.assertEqual(self.power_on(), ["levelBoard.hex"])
+        self.assertIn("already up to date", self.run_logged())
+
+    @unittest.skipUnless(os.name == "posix", "runs the power-on script")
+    def test_the_installer_flashing_drops_the_records(self):
+        self.firmware("abc123def")
+        self.run_logged()
+        self.power_on()
+        self.marker("somethingelse")
+        self.run_logged()
+        self.assertEqual(self.queued(), sorted(self.NAMES))
+
+    def test_newer_firmware_replaces_what_is_queued(self):
+        self.firmware("abc123def")
+        self.run_logged()
+        self.firmware("fed321cba", eBoard=b"second")
+        self.run_logged()
+        self.assertEqual((self.oc / "mcu-flash-pending" / "eBoard.hex").read_bytes(), b"second")
+
+    def test_the_installers_queued_flash_is_left_alone(self):
+        self.firmware("abc123def")
+        pending = self.oc / "mcu-flash-pending"
+        pending.mkdir()
+        (pending / "flash.sh").write_text("installer\n")
+        self.assertIn("run oc-tunneled again", self.run_logged())
+        self.assertEqual((pending / "flash.sh").read_text(), "installer\n")
+
+    def test_damaged_firmware_isnt_queued(self):
+        self.firmware("abc123def")
+        (self.fs / up.MCU_FIRMWARE_DIR / "eBoard.hex").write_bytes(b"damaged")
+        self.assertIn("doesn't match", self.run_logged())
+        self.assertEqual(self.queued(), [])
+
 
 if __name__ == "__main__":
     unittest.main()

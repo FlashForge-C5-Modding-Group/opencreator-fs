@@ -9,7 +9,7 @@ chmod 755 /usr/data/opencreator/tunneled/oc-tunneled 2>/dev/null
 [ -d /opt/bin ] && ln -sf /usr/data/opencreator/tunneled/oc-tunneled /opt/bin/oc-tunneled
 [ -d /opt/bin ] && ln -sf /usr/data/opencreator/startup/commands/oc-switchscreen /opt/bin/oc-switchscreen
 
-# MCU firmware the installer left for this power-on, before the tunnel wakes the boards
+# MCU firmware the installer or oc-tunneled left for this power-on, before the tunnel wakes the boards
 [ ! -f /usr/data/opencreator/mcu-flash-pending/flash.sh ] ||
     sh /usr/data/opencreator/mcu-flash-pending/flash.sh > /tmp/mcu-flash-pending.log 2>&1
 

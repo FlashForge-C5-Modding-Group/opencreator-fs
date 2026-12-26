@@ -257,10 +257,18 @@ Over SSH on the printer, `oc-tunneled`:
 3. runs `opencreator_updater.py soc --tunneled`, which updates OpenCreator's own folders as
    described [above](#opencreators-own-folders-soc), including `tunneled` and the bridge's
    startup scripts. A new `oc-tunneled` itself arrives this way, so the first run after an
-   `oc-tunneled` change only takes effect from the run after it.
+   `oc-tunneled` change only takes effect from the run after it;
+4. queues the boards whose file in `mcu-firmware/` is newer for the next power-on. Switch the
+   printer off and on when nothing is printing (a reboot leaves the boards running, so they
+   can't be flashed). `tunneled.sh` flashes them before it starts the tunnel, for up to 3 boots
+   (`/usr/data/logs/oc-mcu-flash-pending.log`), and notes each flashed board in
+   `/usr/data/opencreator/mcu-flashed/`. Those notes decide what is new, since the SoC can't ask
+   the boards while the tunnel uses them. Before the first one, the commit the installer flashed
+   (`mcu-firmware.commit`) decides, and boards of unknown version are all flashed.
+   `oc-tunneled --no-mcu` skips this. Update Klipper on the SBC as well, so it matches.
 
-Klipper and its config are on the SBC, which has its own updater, so configs, Kalico and MCU
-firmware are left alone. New startup scripts run from the next boot. `tunneled.sh` links the
+Klipper and its config are on the SBC, which has its own updater, so configs and Kalico are
+left alone. New startup scripts run from the next boot. `tunneled.sh` links the
 command into `/opt/bin` at boot. Until a printer has booted once with it, run it as
 `sh /usr/data/opencreator/tunneled/oc-tunneled`. It needs Entware's git and runs with
 `python-hf` (the installer puts it on tunneled printers too), Entware's Python or the printer's own Python 3.8.
@@ -272,7 +280,7 @@ running and waits up to a minute for the network time.
 ```sh
 # SoC: apply the checkout once and log to the terminal
 /usr/data/python-hf/bin/python3 /usr/data/opencreator/startup/opencreator_updater.py soc --once --stdout
-# Tunneled printer SoC: pull opencreator-fs and update OpenCreator's own folders
+# Tunneled printer SoC: pull opencreator-fs, update OpenCreator's own folders, queue MCU firmware
 oc-tunneled
 # SBC
 python3 ~/opencreator-tunnel/pi/opencreator-updater/update.py
