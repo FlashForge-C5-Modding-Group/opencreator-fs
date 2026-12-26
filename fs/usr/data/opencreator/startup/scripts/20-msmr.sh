@@ -4,10 +4,10 @@ OC=/usr/data/opencreator/klipper
 MOONRAKER=/usr/prog/moonraker/moonraker
 MPY=/usr/prog/moonraker/moonraker-env/bin/python
 export PATH=$PATH:/opt/bin
-# pip (Moonraker's update manager) builds zeroconf as plain Python, finds
-# python-hf's zlib/libjpeg for Pillow through CFLAGS/LDFLAGS, and keeps its
-# own cache: Entware's soft-float wheels carry the same tag.
-export SKIP_CYTHON=1 CFLAGS="-I/usr/data/python-hf/include" LDFLAGS="-L/usr/data/python-hf/lib"
+# pip (Moonraker's update manager) never builds a package: that takes more
+# memory than a 256 MB printer has. One without a ready-made wheel stays as it
+# is. It keeps its own cache: Entware's soft-float wheels carry the same tag.
+export PIP_ONLY_BINARY=:all:
 export PIP_CACHE_DIR=/usr/data/opencreator/home/.cache/pip-hf
 # HOME is the read-only / at boot; Moonraker's update manager runs pip.
 if [ -z "${HOME:-}" ] || [ "$HOME" = / ]; then

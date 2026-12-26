@@ -3,6 +3,7 @@
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import argparse
+import io
 import json
 import os
 import re
@@ -10,23 +11,34 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import socket
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import oc_link  # noqa: E402
+
 MANIFEST = "opencreator-plugin.json"
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,40}$")
-MODULE_RE = re.compile(r"^[a-z0-9_]+\.py$")
+# Capitals too: a module is named like its config section, and AFC finds its units by "AFC_"
+MODULE_RE = re.compile(r"^[A-Za-z0-9_]+\.py$")
 KLIPPER_INCLUDE = "[include plugins/*.cfg]"
 MOONRAKER_INCLUDE = "[include plugins/moonraker/*.conf]"
 KEEP = "00-oc-plugins.conf"
 CATALOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "catalog.json")
-CATALOG_URL = ("https://raw.githubusercontent.com/FlashForge-C5-Modding-Group/opencreator-fs/"
-               "main/fs/usr/data/opencreator/plugin-manager/catalog.json")
+CATALOG_URL = "https://github.com/FlashForge-C5-Modding-Group/plugin-catalog"
+CATALOG_MANIFEST = "opencreator-plugin.json"
+CATALOG_GROUPS = ("official", "unofficial")
 MODELS = {"Creator5": "Creator 5", "Creator5Pro": "Creator 5 Pro"}
 MODES = {"soc": "SoC", "sbc": "SBC"}
+MEMINFO = "/proc/meminfo"
+# A 256 MB unit reports about 229,000 kB and a 512 MB one about 484,000 kB; anything under
+# 384 MB is treated as the 256 MB class, as the installer does
+MEMORY_256, MEMORY_512 = 256, 512
+MEMORY_SPLIT_MB = 384
 # executable while the printer is a tunnel bridge for an SBC (OpenCreator's tunnel mode),
 # which makes it an SBC install whose Klipper and Moonraker are on the SBC
 TUNNELED = "/usr/data/opencreator/tunneled/tunneled.sh"
@@ -156,6 +168,8 @@ class Paths:
         self.logs = env("OC_PLUGIN_LOGS") or ("/tmp" if soc else os.path.join(self.plugins, ".logs"))
         self.tunneled = env("OC_TUNNELED", "1" if tunneled else "") == "1"
         self.mode = env("OC_INSTALL_MODE") or ("sbc" if tunneled or not soc else "soc")
+        # the machine oc-plugin runs on: the printer's own board (SoC or tunneled) or the SBC
+        self.host = env("OC_HOST") or ("printer" if soc or self.tunneled else "sbc")
         # tunneled: Moonraker is on the SBC; its address is found with `oc-plugin moonraker --find`
         self.url_file = os.path.join(self.plugins, ".moonraker-url")
         self.url = env("OC_MOONRAKER_URL") or (self.tunneled and _first_line(self.url_file)) or \
@@ -230,7 +244,7 @@ def load_manifest(root):
         for rel in files:
             _inside(root, rel, key)
             if not MODULE_RE.match(os.path.basename(rel)):
-                raise PluginError("%s %r: module names are lowercase letters, digits and _ ending in .py"
+                raise PluginError("%s %r: module names are letters, digits and _ ending in .py"
                                   % (key, rel))
     for key in ("klipper_config", "moonraker_config"):
         if m.get(key) is not None:
@@ -264,6 +278,11 @@ def load_manifest(root):
         raise PluginError("scripts can have install, update and uninstall")
     for which, rel in scripts.items():
         _inside(root, rel, "scripts %s" % which)
+    port = m.get("link_port")
+    if port is not None and (not isinstance(port, int) or isinstance(port, bool) or not 1024 <= port <= 65535):
+        raise PluginError("link_port is a port number, 1024-65535")
+    if m.get("install_on") not in (None, "printer"):
+        raise PluginError("install_on can only be printer")
     check_requires(m.setdefault("requires", {}))
     return m
 
@@ -271,8 +290,10 @@ def load_manifest(root):
 # ---- compatibility -------------------------------------------------------------
 
 def check_requires(req, what="requires"):
-    if not isinstance(req, dict) or not set(req) <= {"models", "modes"}:
-        raise PluginError("%s can have models and modes" % what)
+    if not isinstance(req, dict) or not set(req) <= {"models", "modes", "memory_mb"}:
+        raise PluginError("%s can have models, modes and memory_mb" % what)
+    if "memory_mb" in req and req["memory_mb"] not in (MEMORY_256, MEMORY_512):
+        raise PluginError("%s memory_mb must be %d or %d" % (what, MEMORY_256, MEMORY_512))
     for key, allowed in (("models", MODELS), ("modes", MODES)):
         vals = req.get(key, [])
         if not isinstance(vals, list) or (key in req and not vals) or not set(vals) <= set(allowed):
@@ -302,6 +323,18 @@ def printer_model(p):
     return "Creator5Pro" if "Creator 5 Pro" in text else "Creator5" if "Creator 5" in text else None
 
 
+def printer_memory_mb():
+    """256, 512 or None: the RAM class of the machine oc-plugin runs on."""
+    try:
+        with open(MEMINFO) as f:
+            found = re.search(r"^MemTotal:\s+(\d+) kB", f.read(), re.M)
+    except OSError:
+        return None
+    if not found:
+        return None
+    return MEMORY_256 if int(found.group(1)) / 1024 < MEMORY_SPLIT_MB else MEMORY_512
+
+
 def compat_problems(p, req, warn=True):
     """Why a plugin with these requires can't run here; an unknown model only warns."""
     out = []
@@ -317,11 +350,44 @@ def compat_problems(p, req, warn=True):
     modes = req.get("modes")
     if modes and p.mode not in modes:
         out.append("made for %s installs, not %s" % (" or ".join(MODES[x] for x in modes), MODES[p.mode]))
+    needs = req.get("memory_mb")
+    if needs:
+        here = printer_memory_mb()
+        if here is None:
+            if warn:
+                print("warning: couldn't read the printer's memory; needs a %d MB printer" % needs)
+        elif here < needs:
+            out.append("needs a %d MB printer, this one has %d MB" % (needs, here))
+    return out
+
+
+def wrong_host(p, item):
+    """A plugin (manifest or catalog entry) for the printer's own board, while this is the SBC.
+    install_on isn't part of requires: older oc-plugins refuse a catalog with unknown keys there."""
+    return item.get("install_on") == "printer" and p.host == "sbc"
+
+
+def problems_here(p, item, warn=True):
+    """compat_problems for a manifest or catalog entry, plus being on the wrong machine."""
+    out = compat_problems(p, item["requires"], warn)
+    if wrong_host(p, item):
+        out.append("it runs on the printer itself; install it there over SSH, not on the SBC")
     return out
 
 
 def runs_on(req):
     return req.get("modes") or ["soc", "sbc"]
+
+
+def runs_on_text(item):
+    """SoC, SBC, where to install it, and when the plugin asks for more RAM, which printers that means."""
+    req = item["requires"]
+    text = ", ".join(MODES[x] for x in runs_on(req))
+    if item.get("install_on") == "printer" and "sbc" in runs_on(req):
+        text += " (installed on the printer)"
+    if req.get("memory_mb") == MEMORY_512:
+        text += " on 512 MB printers only"
+    return text
 
 
 # ---- tunneled: finding the SBC's Moonraker ----------------------------------------
@@ -428,6 +494,17 @@ def save_url(p, url):
 
 # ---- catalog ---------------------------------------------------------------------
 
+def _check_catalog_entry(e, where="plugin catalog entry"):
+    if not (isinstance(e, dict) and isinstance(e.get("id"), str) and ID_RE.match(e["id"])
+            and isinstance(e.get("url"), str) and e["url"]):
+        raise PluginError("%s %r needs an id and a url"
+                          % (where, e.get("id") if isinstance(e, dict) else e))
+    check_requires(e.setdefault("requires", {}), "catalog %s requires" % e["id"])
+    if not isinstance(e.setdefault("official", False), bool):
+        raise PluginError("catalog %s: official is true or false" % e["id"])
+    return e
+
+
 def _parse_catalog(text):
     try:
         c = json.loads(text)
@@ -437,13 +514,7 @@ def _parse_catalog(text):
     if not isinstance(entries, list):
         raise PluginError("the plugin catalog has no plugins list")
     for e in entries:
-        if not (isinstance(e, dict) and isinstance(e.get("id"), str) and ID_RE.match(e["id"])
-                and isinstance(e.get("url"), str) and e["url"]):
-            raise PluginError("plugin catalog entry %r needs an id and a url"
-                              % (e.get("id") if isinstance(e, dict) else e,))
-        check_requires(e.setdefault("requires", {}), "catalog %s requires" % e["id"])
-        if not isinstance(e.setdefault("official", False), bool):
-            raise PluginError("catalog %s: official is true or false" % e["id"])
+        _check_catalog_entry(e)
     return entries
 
 
@@ -455,13 +526,93 @@ def _read_catalog(path):
         raise PluginError("no plugin catalog at %s" % path)
 
 
+def _folder_entry(group, folder, e, where):
+    if not (isinstance(e, dict) and isinstance(e.get("id"), str) and ID_RE.match(e["id"])):
+        raise PluginError("%s: id must be 2-41 lowercase letters, digits, - or _" % where)
+    if e["id"] != folder:
+        raise PluginError("%s: folder %r does not match id %r" % (where, folder, e["id"]))
+    e["official"] = group == "official"
+    return _check_catalog_entry(e, where)
+
+
+def _read_catalog_dir(root):
+    groups = [g for g in CATALOG_GROUPS if os.path.isdir(os.path.join(root, g))]
+    if not groups:
+        raise PluginError("%s has no official or unofficial folder" % root)
+    entries = []
+    for group in groups:
+        base = os.path.join(root, group)
+        for folder in sorted(os.listdir(base)):
+            path = os.path.join(base, folder)
+            if folder.startswith(".") or not os.path.isdir(path):
+                continue
+            manifest = os.path.join(path, CATALOG_MANIFEST)
+            try:
+                with open(manifest) as f:
+                    e = json.load(f)
+            except FileNotFoundError:
+                raise PluginError("%s has no %s" % (path, CATALOG_MANIFEST))
+            except ValueError as exc:
+                raise PluginError("%s is not valid JSON: %s" % (manifest, exc))
+            entries.append(_folder_entry(group, folder, e, manifest))
+    entries.sort(key=lambda e: (not e["official"], e["id"]))
+    return entries
+
+
+def _catalog_text(entries):
+    return json.dumps({"plugins": entries}, indent=2) + "\n"
+
+
+def _fetch_repo_catalog(url):
+    m = re.match(r"^https?://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$", url)
+    if not m:
+        raise PluginError("plugin catalog URL must be a GitHub repository or a .json file: %s" % url)
+    owner, repo = m.groups()
+    tar_url = "https://codeload.github.com/%s/%s/tar.gz/refs/heads/main" % (owner, repo)
+    with urllib.request.urlopen(tar_url, timeout=15) as r:
+        data = r.read()
+    entries = []
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+            for member in tar.getmembers():
+                if not member.isfile():
+                    continue
+                parts = member.name.split("/", 1)
+                if len(parts) != 2:
+                    continue
+                path = re.match(r"^(official|unofficial)/([^/]+)/%s$" % re.escape(CATALOG_MANIFEST),
+                                parts[1])
+                if not path:
+                    continue
+                group, folder = path.groups()
+                f = tar.extractfile(member)
+                if f is None:
+                    continue
+                raw = f.read()
+                try:
+                    e = json.loads(raw.decode("utf-8"))
+                except (UnicodeDecodeError, ValueError) as exc:
+                    raise PluginError("%s is not valid JSON: %s" % (member.name, exc))
+                entries.append(_folder_entry(group, folder, e, member.name))
+    except tarfile.TarError as exc:
+        raise PluginError("the plugin catalog download is not a valid archive: %s" % exc)
+    entries.sort(key=lambda e: (not e["official"], e["id"]))
+    return entries
+
+
 def load_catalog(p):
     if not re.match(r"https?://", p.catalog):
+        if os.path.isdir(p.catalog):
+            return _read_catalog_dir(p.catalog)
         return _read_catalog(p.catalog)
     try:
-        with urllib.request.urlopen(p.catalog, timeout=10) as r:
-            text = r.read().decode("utf-8")
-        entries = _parse_catalog(text)
+        if p.catalog.endswith(".json"):
+            with urllib.request.urlopen(p.catalog, timeout=10) as r:
+                text = r.read().decode("utf-8")
+            entries = _parse_catalog(text)
+        else:
+            entries = _fetch_repo_catalog(p.catalog)
+            text = _catalog_text(entries)
     except (OSError, ValueError, PluginError) as e:
         # offline or a bad download: the last good download, else the copy shipped with OpenCreator
         fallback = p.catalog_cache if os.path.isfile(p.catalog_cache) else CATALOG
@@ -687,20 +838,24 @@ def market_summaries(p):
     out = []
     for e in sorted(_local_catalog(p), key=lambda e: (not e["official"], e.get("name", e["id"]).lower())):
         name = e.get("name", e["id"])
-        problems = compat_problems(p, e["requires"], warn=False)
+        problems = problems_here(p, e, warn=False)
         lines = ["Official plugin" if e["official"] else
                  "Unofficial: not made or checked by OpenCreator. Unofficial plugins can be dangerous and can prevent printing"]
         if e.get("author"):
             lines.append("By %s" % e["author"])
         if e.get("description"):
             lines.append(e["description"])
-        lines.append("Runs on: %s" % ", ".join(MODES[x] for x in runs_on(e["requires"])))
+        lines.append("Runs on: %s" % runs_on_text(e))
         if e.get("note"):
             lines.append(e["note"])
         lines.append(e["url"])
         if e["id"] in have:
             label, color = "%s (installed)" % name, "secondary"
             lines.append("Installed. Update over SSH: oc-plugin update %s" % e["id"])
+        elif wrong_host(p, e) and len(problems) == 1:
+            label, color = "%s (on the printer)" % name, "error"
+            lines.append("Runs on the printer itself. Install it over SSH on the printer, not on the SBC: "
+                         "oc-plugin install %s" % e["id"])
         elif problems:
             label, color = "%s (incompatible)" % name, "error"
             lines.append("Doesn't run on this printer: %s" % "; ".join(problems))
@@ -809,7 +964,9 @@ def plugin_env(p, m, root):
     os.makedirs(data, exist_ok=True)
     env.update(OC_PLUGIN_ID=m["id"], OC_PLUGIN_DIR=root, OC_PLUGIN_DATA=data, OC_CONFIG_DIR=p.config,
                OC_KLIPPER_DIR=p.klipper, OC_MOONRAKER_URL=p.url, OC_INSTALL_MODE=p.mode,
-               OC_TUNNELED="1" if p.tunneled else "", PATH=env.get("PATH", "/usr/bin:/bin") + ":/opt/bin")
+               OC_TUNNELED="1" if p.tunneled else "", OC_HOST=p.host,
+               OC_PEER_URL="http://127.0.0.1:%d/peer" % oc_link.PORT if can_link(p) and oc_link.load(p) else "",
+               PATH=env.get("PATH", "/usr/bin:/bin") + ":/opt/bin")
     return env
 
 
@@ -948,6 +1105,94 @@ def stop_items(p, pid, only=None):
             pass
 
 
+# ---- the link with the other machine (oc_link.py) ----------------------------------
+
+# Runs like a plugin's startup item; no plugin id can start with "_".
+LINK = {"id": "_link", "startup": [{"name": "server", "exec": "oc-plugin", "type": "service",
+                                    "args": ["link", "--serve"], "delay": 0}]}
+
+
+def can_link(p):
+    """Only a tunneled printer and its SBC are two machines."""
+    return p.tunneled or p.host == "sbc"
+
+
+def start_link(p):
+    if can_link(p) and oc_link.load(p):
+        start_items(p, LINK, os.path.dirname(os.path.abspath(__file__)))
+
+
+def cmd_link(p, a):
+    """Link a tunneled printer and its SBC, or show the link."""
+    if not can_link(p):
+        raise PluginError("only a tunneled printer and its SBC can be linked; this printer runs Klipper itself")
+    if a.serve:
+        return oc_link.serve(p, sys.modules[__name__])
+    if a.remove:
+        stop_items(p, LINK["id"])
+        if os.path.exists(oc_link.path(p)):
+            os.unlink(oc_link.path(p))
+        print("Not linked any more. Run oc-plugin link --remove on %s too." % OTHER[p.host])
+        return 0
+    link = oc_link.load(p)
+    if a.address:
+        if p.host != "sbc":
+            raise PluginError("run oc-plugin link without an address here, then link from the SBC")
+        if not oc_link.ADDRESS_RE.match(a.address):
+            raise PluginError("give the printer's address, like 192.168.1.50")
+        key = re.sub(r"[\s-]", "", input("Key shown on the printer: ")).lower()
+        if not re.match(r"^[0-9a-f]{32}$", key):
+            raise PluginError("that's not a link key; run oc-plugin link on the printer to see it")
+        link = {"key": key, "address": a.address, "port": oc_link.PORT}
+        try:
+            oc_link.call_json(link, p.host, "GET", "/link/status")
+        except oc_link.LinkError as e:
+            raise PluginError("not linked: %s" % e)
+        stop_items(p, LINK["id"])
+        oc_link.save(p, link)
+        start_link(p)
+    elif not link:
+        if p.host == "sbc":
+            raise PluginError("not linked. Run oc-plugin link on the printer first; it shows what to run here")
+        oc_link.save(p, {"key": os.urandom(16).hex()})
+        link = oc_link.load(p)
+        start_link(p)
+    if not link.get("address"):
+        key = link["key"]
+        print("Now run this on the SBC, as your normal user:\n\n  oc-plugin link %s\n\nand give it this key:\n\n  %s\n\n"
+              "Whoever has the key can manage the plugins on both machines."
+              % ((local_networks() or ["<this printer's address>"])[0],
+                 "-".join(key[i:i + 4] for i in range(0, len(key), 4))))
+        return 0
+    try:
+        there = oc_link.call_json(link, p.host, "GET", "/link/status")
+    except oc_link.LinkError as e:
+        raise PluginError("linked, but %s" % e)
+    print("Linked with %s: %s at %s" % (OTHER[p.host], there["name"], link["address"]))
+    return 0
+
+
+OTHER = {"sbc": "the printer", "printer": "the SBC"}
+
+
+def run_there(p, argv):
+    """oc-plugin --on: run a command on the other machine."""
+    if not can_link(p):
+        raise PluginError("--on needs a tunneled printer and its SBC; this printer runs Klipper itself")
+    link = oc_link.load(p)
+    if not link or not link.get("address"):
+        raise PluginError("not linked with %s yet; run oc-plugin link" % OTHER[p.host])
+    why = oc_link.check_remote(argv, sys.modules[__name__])
+    if why:
+        raise PluginError(why)
+    try:
+        r = oc_link.call_json(link, p.host, "POST", "/link/run", {"argv": argv}, timeout=oc_link.RUN_TIMEOUT + 60)
+    except oc_link.LinkError as e:
+        raise PluginError(str(e))
+    sys.stdout.write(r["output"])
+    return r["code"]
+
+
 # ---- restarts ----------------------------------------------------------------
 
 def _api(p, path, method="GET"):
@@ -1009,7 +1254,7 @@ def cmd_list(p, a):
             print("%-20s BROKEN  %s" % (os.path.basename(root), e))
             continue
         info = git_info(root)
-        problems = compat_problems(p, m["requires"], warn=False)
+        problems = problems_here(p, m, warn=False)
         print("%-20s %-10s %-9s %s%s%s" % (m["id"], m["version"], "disabled" if m["id"] in disabled else "enabled",
                                            m["name"], "  [%s@%s]" % (info["branch"], info["commit"]) if info else "",
                                            "  (incompatible: %s)" % "; ".join(problems) if problems else ""))
@@ -1022,7 +1267,7 @@ def cmd_install(p, a):
     if not os.path.isdir(src) and ID_RE.match(src):
         entry = catalog_entry(p, src)
         src, ref = entry["url"], ref or entry.get("ref")
-        problems = compat_problems(p, entry["requires"])
+        problems = problems_here(p, entry)
         if problems and not a.force:
             raise PluginError("not installed: %s (--force installs it anyway)" % "; ".join(problems))
         if not entry["official"]:
@@ -1042,11 +1287,12 @@ def cmd_install(p, a):
             args = ["clone"] + (["--branch", ref] if ref else []) + [src, stage]
             git(*args)
         m = load_manifest(stage)
-        problems = compat_problems(p, m["requires"], warn=entry is None)
+        problems = problems_here(p, m, warn=entry is None)
         if problems and not a.force:
             raise PluginError("not installed: %s (--force installs it anyway)" % "; ".join(problems))
         if p.tunneled and services_for(m):
-            print("warning: Klipper and Moonraker run on the SBC; this plugin's parts for them aren't used here")
+            print("warning: Klipper and Moonraker run on the SBC, so this plugin's parts for them aren't used here. "
+                  "For those, run this on the SBC: oc-plugin install %s" % (m["id"] if entry else a.source))
         dest = os.path.join(p.plugins, m["id"])
         if os.path.exists(dest):
             raise PluginError("%s is already installed; use oc-plugin update %s" % (m["id"], m["id"]))
@@ -1080,6 +1326,35 @@ def cmd_install(p, a):
     return 0
 
 
+def pull(root):
+    """Fast-forwards a plugin checkout. When the plugin's repository was rewritten from scratch (its new
+    history shares no commit with this checkout, e.g. one fresh commit force-pushed over the old ones),
+    follows the new history instead of failing on every update: fetch and reset to the remote branch.
+    Anything else that stops the fast-forward (no network, local commits) still fails as before, and a
+    checkout with edits to tracked files is never reset; untracked files (settings, data) stay either way."""
+    try:
+        git("pull", "--ff-only", cwd=root)
+        return
+    except PluginError as e:
+        pulled = e
+    branch = git("rev-parse", "--abbrev-ref", "HEAD", cwd=root)
+    if branch == "HEAD":
+        raise pulled
+    git("fetch", "origin", cwd=root)
+    remote = "origin/" + branch
+    try:
+        git("merge-base", "HEAD", remote, cwd=root)
+    except PluginError:
+        pass                          # no common commit: the history was replaced
+    else:
+        raise pulled
+    if git("status", "--porcelain", "--untracked-files=no", cwd=root):
+        raise PluginError("%s: the plugin's history was rewritten and this copy has local changes; "
+                          "reinstall it to update" % os.path.basename(root))
+    git("reset", "--hard", remote, cwd=root)
+    print("%s: its history was rewritten upstream; now following %s" % (os.path.basename(root), remote))
+
+
 def cmd_update(p, a):
     roots = installed(p) if a.id is None else [find(p, a.id)]
     services = set()
@@ -1088,11 +1363,11 @@ def cmd_update(p, a):
             print("%s: not a git checkout, reinstall it to update" % os.path.basename(root))
             continue
         before = git("rev-parse", "HEAD", cwd=root)
-        git("pull", "--ff-only", cwd=root)
+        pull(root)
         if git("rev-parse", "HEAD", cwd=root) != before:
             try:
                 m = load_manifest(root)
-                problems = compat_problems(p, m["requires"])
+                problems = problems_here(p, m)
                 if problems and not a.force:
                     raise PluginError("; ".join(problems))
             except PluginError as e:
@@ -1175,18 +1450,25 @@ def _with_items(p, a):
 
 
 def cmd_start(p, a):
+    if not a.id:
+        start_link(p)
     for pid, root, m in _with_items(p, a):
         start_items(p, m, root, a.item)
     return 0
 
 
 def cmd_stop(p, a):
+    if not a.id:
+        stop_items(p, LINK["id"])
     for pid, root, m in _with_items(p, a):
         stop_items(p, pid, a.item)
     return 0
 
 
 def cmd_restart(p, a):
+    if not a.id:
+        stop_items(p, LINK["id"])
+        start_link(p)
     for pid, root, m in _with_items(p, a):
         stop_items(p, pid, a.item)
         start_items(p, m, root, a.item)
@@ -1282,11 +1564,11 @@ def cmd_search(p, a):
             continue
         print("\n%s\n%s" % (heading, "-" * len(heading)))
         for e in group:
-            problems = compat_problems(p, e["requires"], warn=False)
+            problems = problems_here(p, e, warn=False)
             status = ("installed" if e["id"] in have else
                       "incompatible: " + "; ".join(problems) if problems else "")
             print("%-*s %-32s %s" % (w, e["id"], e.get("name", e["id"]), status))
-            print("%-*s runs on: %s" % (w, "", ", ".join(MODES[x] for x in runs_on(e["requires"]))))
+            print("%-*s runs on: %s" % (w, "", runs_on_text(e)))
             for key in ("description", "url", "note"):
                 if e.get(key):
                     print("%-*s %s" % (w, "", e[key]))
@@ -1353,6 +1635,8 @@ def cmd_sync(p, a):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="oc-plugin", description="Install and manage OpenCreator plugins.")
+    ap.add_argument("--on", choices=("printer", "sbc"),
+                    help="run the command on this one of a linked printer and SBC")
     sub = ap.add_subparsers(dest="cmd")
     sub.add_parser("list", help="show installed plugins")
     i = sub.add_parser("install", help="install from the catalog, a git URL or a local folder")
@@ -1389,20 +1673,27 @@ def main(argv=None):
                     help="keep the saved SBC if it answers, else look for it on the network and save it")
     mr.add_argument("--scan", action="store_true",
                     help="list every tunnel SBC on the network and pick one")
+    ln = sub.add_parser("link", help="link a tunneled printer and its SBC, or show the link")
+    ln.add_argument("address", nargs="?", help="on the SBC: the printer's address")
+    ln.add_argument("--remove", action="store_true", help="undo the link on this machine")
+    ln.add_argument("--serve", action="store_true", help=argparse.SUPPRESS)
     sub.add_parser("boot", help="start every enabled plugin's startup items (run by startup.sh at boot)")
     r.add_argument("--keep-data", action="store_true", help="keep the plugin's data folder")
     for parser in (i, u, r) + tuple(sub.choices[n] for n in ("enable", "disable")):
         parser.add_argument("--no-restart", action="store_true", help="don't restart Klipper/Moonraker")
+    argv = list(sys.argv[1:] if argv is None else argv)
     a = ap.parse_args(argv)
     p = Paths()
     cmds = {"list": cmd_list, "install": cmd_install, "update": cmd_update, "remove": cmd_remove,
             "enable": cmd_enable, "disable": lambda p, a: cmd_enable(p, a, False), "sync": cmd_sync,
             "start": cmd_start, "stop": cmd_stop, "restart": cmd_restart, "status": cmd_status, "boot": cmd_boot,
-            "search": cmd_search, "logs": cmd_logs, "moonraker": cmd_moonraker}
+            "search": cmd_search, "logs": cmd_logs, "moonraker": cmd_moonraker, "link": cmd_link}
     if a.cmd not in cmds:
         ap.print_help()
         return 2
     try:
+        if a.on and a.on != p.host:
+            return run_there(p, argv[argv.index(a.cmd):])
         return cmds[a.cmd](p, a)
     except PluginError as e:
         print("error: %s" % e, file=sys.stderr)

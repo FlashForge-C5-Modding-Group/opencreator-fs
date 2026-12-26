@@ -1,9 +1,11 @@
 import importlib.util
+import io
 import json
 import os
 import pathlib
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import unittest
 from unittest import mock
@@ -93,6 +95,16 @@ class PluginTest(unittest.TestCase):
         # rolled back: nothing of it is left
         self.assertFalse((self.tmp / "plugins" / "clash").exists())
         self.assertFalse((self.tmp / "config" / "plugins" / "clash.cfg").exists())
+
+    def test_module_names_can_have_capitals(self):
+        other = self.tmp / "unit"
+        self.make_plugin(other, pid="unit", module="AFC_Hello.py")
+        self.assertEqual(self.run_cli("install", str(other), "--no-restart"), 0)
+        self.assertTrue((self.tmp / "klipper" / "klippy" / "plugins" / "AFC_Hello.py").is_symlink())
+        for bad in ("AFC-Hello.py", "AFC Hello.py", "AFC.Hello.py"):
+            self.make_plugin(self.tmp / "bad", pid="bad", module=bad)
+            with self.assertRaisesRegex(oc.PluginError, "module names"):
+                oc.load_manifest(str(self.tmp / "bad"))
 
     def test_never_replaces_files_it_did_not_make(self):
         own = self.tmp / "klipper" / "klippy" / "plugins" / "oc_hello.py"
@@ -253,6 +265,33 @@ class PluginTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"OC_INSTALL_MODE": "soc"}):
             self.assertEqual(self.run_cli("install", str(self.src), "--no-restart"), 0)
 
+    def meminfo(self, kb):
+        path = self.tmp / "meminfo"
+        write(path, "MemTotal:       %d kB\nMemFree:         100000 kB\n" % kb)
+        return mock.patch.object(oc, "MEMINFO", str(path))
+
+    def test_requires_refuses_a_256_mb_printer_unless_forced(self):
+        # 229,000 kB is the 256 MB unit, 484,000 kB the 512 MB one
+        self.set_requires(self.src, {"memory_mb": 512})
+        with self.meminfo(229000):
+            self.assertEqual(self.run_cli("install", str(self.src), "--no-restart"), 1)
+            self.assertFalse((self.tmp / "plugins" / "hello").exists())
+            self.assertEqual(self.run_cli("install", str(self.src), "--no-restart", "--force"), 0)
+            self.run_cli("remove", "hello", "--no-restart")
+        with self.meminfo(484000):
+            self.assertEqual(self.run_cli("install", str(self.src), "--no-restart"), 0)
+
+    def test_requires_accepts_a_256_mb_plugin_anywhere(self):
+        self.set_requires(self.src, {"memory_mb": 256})
+        with self.meminfo(229000):
+            self.assertEqual(self.run_cli("install", str(self.src), "--no-restart"), 0)
+
+    def test_memory_requirement_must_be_256_or_512(self):
+        for bad in (128, "512", 0):
+            self.set_requires(self.src, {"memory_mb": bad})
+            with self.assertRaisesRegex(oc.PluginError, "memory_mb"):
+                oc.load_manifest(str(self.src))
+
     def test_model_comes_from_printer_model_cfg(self):
         p = oc.Paths()
         for text, model in (("# Written at boot: Creator 5 Pro\n[include printer.pro.cfg]\n", "Creator5Pro"),
@@ -284,6 +323,35 @@ class PluginTest(unittest.TestCase):
         subprocess.run(g + ["-C", str(self.src), "commit", "-qam", "3"], check=True)
         self.assertEqual(self.run_cli("update", "hello", "--no-restart"), 0)
         self.assertEqual(oc.load_manifest(str(installed))["requires"], {})
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_update_follows_a_rewritten_history(self):
+        g = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+        subprocess.run(["git", "init", "-q", "-b", "main", str(self.src)], check=True)
+        subprocess.run(g + ["-C", str(self.src), "add", "-A"], check=True)
+        subprocess.run(g + ["-C", str(self.src), "commit", "-qm", "old"], check=True)
+        self.assertEqual(self.run_cli("install", "file://" + str(self.src), "--no-restart"), 0)
+        installed = self.tmp / "plugins" / "hello"
+        write(installed / "data" / "settings.json", "{}")        # untracked user data survives
+        # the upstream history is replaced by one fresh commit, as after a force push of an orphan branch
+        subprocess.run(g + ["-C", str(self.src), "checkout", "-q", "--orphan", "fresh"], check=True)
+        data = json.loads((self.src / oc.MANIFEST).read_text())
+        data["version"] = "2.0.0"
+        (self.src / oc.MANIFEST).write_text(json.dumps(data))
+        subprocess.run(g + ["-C", str(self.src), "add", "-A"], check=True)
+        subprocess.run(g + ["-C", str(self.src), "commit", "-qm", "fresh"], check=True)
+        subprocess.run(g + ["-C", str(self.src), "branch", "-q", "-M", "fresh", "main"], check=True)
+        self.assertEqual(self.run_cli("update", "hello", "--no-restart"), 0)
+        self.assertEqual(oc.load_manifest(str(installed))["version"], "2.0.0")
+        self.assertTrue((installed / "data" / "settings.json").exists())
+        # an edit to a tracked file blocks the reset instead of being thrown away
+        subprocess.run(g + ["-C", str(self.src), "checkout", "-q", "--orphan", "again"], check=True)
+        subprocess.run(g + ["-C", str(self.src), "commit", "-qm", "again"], check=True)
+        subprocess.run(g + ["-C", str(self.src), "branch", "-q", "-M", "again", "main"], check=True)
+        edited = (installed / oc.MANIFEST).read_text() + "\n"
+        (installed / oc.MANIFEST).write_text(edited)
+        self.assertNotEqual(self.run_cli("update", "hello", "--no-restart"), 0)
+        self.assertEqual((installed / oc.MANIFEST).read_text(), edited)
 
     # ---- catalog
 
@@ -340,6 +408,57 @@ class PluginTest(unittest.TestCase):
                 # nothing downloaded yet: the shipped copy
                 self.assertIn("sep-ai", [e["id"] for e in oc.load_catalog(oc.Paths())])
 
+    def test_folder_catalog_loads_official_and_unofficial(self):
+        root = self.tmp / "plugin-catalog"
+        write(root / "official" / "hello" / oc.CATALOG_MANIFEST,
+              json.dumps({"id": "hello", "official": True, "url": "u1"}))
+        write(root / "unofficial" / "other" / oc.CATALOG_MANIFEST,
+              json.dumps({"id": "other", "official": False, "url": "u2", "note": "n"}))
+        with mock.patch.dict(os.environ, {"OC_PLUGIN_CATALOG": str(root)}):
+            entries = oc.load_catalog(oc.Paths())
+        self.assertEqual([(e["id"], e["official"]) for e in entries],
+                         [("hello", True), ("other", False)])
+
+    def test_folder_catalog_sets_official_from_folder(self):
+        root = self.tmp / "plugin-catalog"
+        manifest = root / "official" / "hello" / oc.CATALOG_MANIFEST
+        write(manifest, json.dumps({"id": "other", "url": "u"}))
+        with mock.patch.dict(os.environ, {"OC_PLUGIN_CATALOG": str(root)}):
+            with self.assertRaises(oc.PluginError):
+                oc.load_catalog(oc.Paths())
+        write(manifest, json.dumps({"id": "hello", "official": False, "url": "u"}))
+        write(root / "unofficial" / "other" / oc.CATALOG_MANIFEST,
+              json.dumps({"id": "other", "official": True, "url": "u2"}))
+        with mock.patch.dict(os.environ, {"OC_PLUGIN_CATALOG": str(root)}):
+            entries = oc.load_catalog(oc.Paths())
+        self.assertEqual([(e["id"], e["official"]) for e in entries],
+                         [("hello", True), ("other", False)])
+
+    def test_repo_catalog_is_downloaded_and_cached(self):
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            for path, entry in (
+                    ("plugin-catalog-main/official/hello/opencreator-plugin.json",
+                     {"id": "hello", "official": True, "url": "u1"}),
+                    ("plugin-catalog-main/unofficial/other/opencreator-plugin.json",
+                     {"id": "other", "official": False, "url": "u2"})):
+                data = json.dumps(entry).encode()
+                info = tarfile.TarInfo(path)
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+        resp = mock.MagicMock()
+        resp.__enter__.return_value.read.return_value = buf.getvalue()
+        with mock.patch.dict(os.environ, {"OC_PLUGIN_CATALOG": "https://github.com/example/plugin-catalog"}):
+            with mock.patch.object(oc.urllib.request, "urlopen", return_value=resp) as urlopen:
+                entries = oc.load_catalog(oc.Paths())
+            self.assertEqual([(e["id"], e["official"]) for e in entries],
+                             [("hello", True), ("other", False)])
+            self.assertEqual(urlopen.call_args[0][0],
+                             "https://codeload.github.com/example/plugin-catalog/tar.gz/refs/heads/main")
+            with mock.patch.object(oc.urllib.request, "urlopen", side_effect=OSError("offline")), \
+                    mock.patch("sys.stderr"):
+                self.assertEqual([e["id"] for e in oc.load_catalog(oc.Paths())], ["hello", "other"])
+
     # ---- tunneled
 
     def test_tunneled_printer_is_sbc_and_links_nothing(self):
@@ -350,6 +469,31 @@ class PluginTest(unittest.TestCase):
             self.assertEqual(self.run_cli("install", str(self.src), "--no-restart"), 0)
         self.assertFalse((self.tmp / "klipper" / "klippy" / "plugins" / "oc_hello.py").exists())
         self.assertNotIn("plugins", (self.tmp / "config" / "printer.cfg").read_text())
+
+    def test_printer_only_plugin_is_refused_on_the_sbc(self):
+        entry = {"id": "hello", "url": str(self.src), "install_on": "printer", "requires": {"modes": ["soc", "sbc"]}}
+        self.set_requires(self.src, {"modes": ["soc", "sbc"]})
+        data = json.loads((self.src / oc.MANIFEST).read_text())
+        data["install_on"] = "printer"
+        (self.src / oc.MANIFEST).write_text(json.dumps(data))
+        with self.write_catalog([entry]):
+            with mock.patch.dict(os.environ, {"OC_HOST": "sbc"}):
+                for source in ("hello", str(self.src)):      # from the catalog, and from its own manifest
+                    with mock.patch("sys.stderr") as err:
+                        self.assertEqual(self.run_cli("install", source, "--no-restart"), 1)
+                    self.assertIn("runs on the printer itself", "".join(c.args[0] for c in err.write.call_args_list))
+                p = oc.Paths()
+                oc.load_catalog(p)
+                shown = oc.market_summaries(p)[0]
+                self.assertIn("(on the printer)", shown["label"])
+                self.assertTrue(any("not on the SBC" in line for line in shown["lines"]), shown)
+            with mock.patch.dict(os.environ, {"OC_TUNNELED": "1"}):
+                self.assertEqual(oc.Paths().host, "printer")
+                self.assertEqual(self.run_cli("install", str(self.src), "--no-restart"), 0)
+
+    def test_unknown_catalog_keys_are_ignored(self):
+        with self.write_catalog([{"id": "hello", "url": "u1", "install_on": "moon", "later": 1}]):
+            self.assertEqual([e["id"] for e in oc.load_catalog(oc.Paths())], ["hello"])
 
     def test_search_says_where_it_runs(self):
         entries = [{"id": "hello", "url": "u1", "requires": {"modes": ["soc"]}},

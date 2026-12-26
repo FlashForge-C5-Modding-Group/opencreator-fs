@@ -50,10 +50,10 @@ class UpdaterTest(unittest.TestCase):
     def updater(self, repo=None, **kw):
         return up.Updater(self.config, repo or self.repo, REL, log_path=self.tmp / "log", **kw)
 
-    def run_merge(self, u=None):
+    def run_merge(self, u=None, **kw):
         u = u or self.updater()
         try:
-            return u.merge_configs((u.repo / REL) if u.repo == self.repo else self.repo / REL)
+            return u.merge_configs((u.repo / REL) if u.repo == self.repo else self.repo / REL, **kw)
         finally:
             u.cleanup()
 
@@ -104,6 +104,69 @@ class UpdaterTest(unittest.TestCase):
         self.assertEqual(self.base(), V1)
         self.assertIn(b"<<<<<<< current", (self.config / "p.cfg.conflict").read_bytes())
 
+    def test_force_commit_overwrites_only_files_changed_by_it(self):
+        self.commit(p=V1, q=V1)
+        self.run_merge(); self.updater().record_success([])
+        self.live("p").write_bytes(V1.replace(b"x: 1", b"x: 9") + SAVE)
+        self.live("q").write_bytes(V1.replace(b"x: 1", b"x: 9"))
+        self.commit(p=V2)
+        forced = self.head()
+        self.commit(q=V2)
+        u = self.updater()
+        try:
+            files = u.force_files([forced])
+            self.assertEqual(files, {"p.cfg"})
+            self.assertEqual(u.merge_configs(self.repo / REL, force_files=files), (True, []))
+        finally:
+            u.cleanup()
+        self.assertEqual(self.live("p").read_bytes(), V2 + b"\n" + SAVE)
+        self.assertEqual((self.config / "p.cfg.mine").read_bytes(),
+                         V1.replace(b"x: 1", b"x: 9") + SAVE)
+        self.assertEqual(self.live("q").read_bytes(), V2.replace(b"x: 1", b"x: 9"))
+        self.assertFalse((self.config / "q.cfg.mine").exists())
+        self.assertEqual((self.config / "q.cfg").read_bytes(), V2.replace(b"x: 1", b"x: 9"))
+        self.assertEqual(self.base("p"), V2)
+        self.assertEqual(self.base("q"), V2)
+
+    def test_force_all_overwrites_even_unchanged_templates(self):
+        self.commit(p=V1, q=V1)
+        self.run_merge(); self.updater().record_success([])
+        self.live("p").write_bytes(V1.replace(b"x: 1", b"x: 9") + SAVE)
+        self.live("q").write_bytes(V1.replace(b"x: 1", b"x: 9"))
+        u = self.updater()
+        try:
+            self.assertEqual(u.force_files(["all"]), {"*"})
+            self.assertEqual(u.force_files(["defaults"]), {"*"})
+            self.assertEqual(u.merge_configs(self.repo / REL, force_files={"*"}),
+                             (True, []))
+        finally:
+            u.cleanup()
+        self.assertEqual(self.live("p").read_bytes(), V1 + b"\n" + SAVE)
+        self.assertEqual((self.config / "p.cfg.mine").read_bytes(),
+                         V1.replace(b"x: 1", b"x: 9") + SAVE)
+        self.assertEqual(self.live("q").read_bytes(), V1)
+        self.assertEqual((self.config / "q.cfg.mine").read_bytes(),
+                         V1.replace(b"x: 1", b"x: 9"))
+        self.assertEqual(self.base("p"), V1)
+        self.assertEqual(self.base("q"), V1)
+
+    def test_force_files_validates_commits_history_and_applied(self):
+        self.commit(p=V1)
+        root = self.head()
+        u = self.updater()
+        try:
+            with self.assertRaises(up.UpdateError):
+                u.force_files(["not-a-hash"])
+            with self.assertRaises(up.UpdateError):
+                u.force_files(["deadbeef"])
+            with self.assertRaises(up.UpdateError):
+                u.force_files([root])                       # no parent in this checkout
+            u.record_success([], root)
+            self.assertEqual(u.force_files([root]), set())   # already applied
+        finally:
+            u.cleanup()
+        self.assertIn("already applied", (self.tmp / "log").read_text())
+
     def test_urgent_conflict_takes_update_keeps_calibration_and_copy(self):
         self.commit(p=V1)
         self.run_merge(); self.updater().record_success([])
@@ -146,6 +209,60 @@ class UpdaterTest(unittest.TestCase):
         self.assertEqual(self.base(), broken)
         self.updater().repair_save_config()          # one block: nothing to do
         self.assertEqual(self.live().read_bytes(), V2 + SAVE)
+
+    def heaters(self, mpc, saved):
+        """A printer.cfg like ours: MPC in an include, PID only in SAVE_CONFIG."""
+        plain = b"[include mpc.cfg]\n\n[extruder]\n#control: pid\npin: a\n\n[extruder1]\npin: b\n"
+        block = up.SAVE_HEADER.encode()
+        for name in ("extruder", "extruder1"):
+            block += ("#*# [%s]\n" % name).encode() + saved + b"#*#\n"
+        blocks = b"".join(b"%s[%s]\n%scontrol: mpc\n" % (p, n, p) for n in (b"extruder", b"extruder1")
+                          for p in (b"" if mpc else b"#",))
+        return {"printer": plain + b"\n" + block, "mpc": blocks}
+
+    PID = b"#*# control = pid\n#*# pid_kp = 24.1\n#*# pid_ki = 4.2\n#*# pid_kd = 33.8\n"
+    MPC = b"#*# pid_kp = 21.0\n#*# pid_ki = 3.0\n#*# pid_kd = 37.0\n#*# block_heat_capacity = 7.2\n"
+
+    def test_mpc_turned_off_again_goes_back_to_pid(self):
+        self.commit(**self.heaters(True, self.PID))
+        self.run_merge(); self.updater().record_success([])
+        calibrated = self.heaters(True, self.MPC)["printer"]     # saving took the control away
+        self.live("printer").write_bytes(calibrated)
+        u = self.updater()
+        u.repair_heater_control()                                # MPC is on: nothing is wrong
+        self.assertEqual(self.live("printer").read_bytes(), calibrated)
+        self.commit(**self.heaters(False, self.PID))
+        self.assertEqual(self.run_merge(u), (True, []))
+        u.repair_heater_control()
+        fixed = self.live("printer").read_bytes()
+        # their own coefficients stay, and so does what MPC measured
+        self.assertEqual(fixed, self.heaters(False, b"#*# control = pid\n" + self.MPC)["printer"])
+        self.assertEqual((self.config / "printer.cfg.before-control-fix").read_bytes(), calibrated)
+        u.repair_heater_control()
+        self.assertEqual(self.live("printer").read_bytes(), fixed)
+
+    def test_heater_control_is_left_alone_where_it_is_set(self):
+        self.commit(**self.heaters(False, self.PID))
+        own = b"[extruder]\ncontrol: watermark\n\n[include mine/*.cfg]\n"
+        (self.config / "mine").mkdir()
+        (self.config / "mine" / "a.cfg").write_bytes(b"[extruder1]\ncontrol = pid\n")
+        for live in (own, self.heaters(False, self.PID)["printer"], b"[printer]\nx: 1\n"):
+            self.live("printer").write_bytes(live)
+            self.updater().repair_heater_control()
+            self.assertEqual(self.live("printer").read_bytes(), live)
+
+    def test_heater_control_without_a_save_config_block(self):
+        self.commit(**self.heaters(False, self.PID))
+        whole = self.heaters(False, self.PID)["printer"]
+        self.live("printer").write_bytes(up.normalize(whole))
+        self.live("mpc").write_bytes(self.heaters(False, self.PID)["mpc"])
+        self.updater().repair_heater_control()
+        fixed = self.live("printer").read_bytes()
+        self.assertIn(b"\n" + up.SAVE_HEADER.encode(), fixed)
+        self.assertEqual(up.Updater._saved_options(fixed), up.Updater._saved_options(whole))
+        # one other line in the block and Klipper ignores all of it
+        block = fixed[fixed.index(up.SAVE_HEADER.encode()):].decode().rstrip("\n").split("\n")
+        self.assertTrue(all(l == "#*#" or l.startswith("#*# ") for l in block), block)
 
     def test_urgent_flag_counts_until_applied(self):
         self.commit(p=V1)
@@ -391,12 +508,21 @@ class OverlayTest(unittest.TestCase):
         src = self.tmp / "clone" / "fs" / "usr" / "data" / "grumpyscreen" / "languages"
         src.mkdir(parents=True)
         (src / "de.json").write_text('{"name": "Deutsch"}')
+        happy = src.parents[1] / "happyscreen" / "languages"
+        happy.mkdir(parents=True)
+        (happy / "ja-22.bin").write_bytes(b"\x00font")
+        s.happyscreen = self.tmp / "happyscreen"
         s.sync_loopscript()
         self.assertFalse(s.grumpyscreen.exists())  # not installed: left alone
         s.grumpyscreen.mkdir()
         (s.grumpyscreen / "grumpyscreen").write_bytes(b"\x7fELF")
         s.sync_loopscript()
         self.assertEqual((s.grumpyscreen / "languages" / "de.json").read_text(), '{"name": "Deutsch"}')
+        self.assertFalse(s.happyscreen.exists())
+        s.happyscreen.mkdir()
+        (s.happyscreen / "happyscreen").write_bytes(b"\x7fELF")
+        s.sync_loopscript()
+        self.assertEqual((s.happyscreen / "languages" / "ja-22.bin").read_bytes(), b"\x00font")
 
     def test_switchscreen_command_executable(self):
         # /opt/bin/oc-switchscreen links to it, so it must run by name
@@ -799,6 +925,125 @@ class TunneledSyncTest(unittest.TestCase):
         self.assertFalse((self.tmp / "config").exists())
         self.assertEqual((self.oc / ".loopscript-commit").read_text().strip(), subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(self.fs), text=True).strip())
 
+    # ---- MCU firmware, queued for the next power-on
+    NAMES = ("eBoard.hex", "heaterBoard.hex", "levelBoard.hex", "mainBoardGD.hex")
+
+    def firmware(self, version, **files):
+        fw = self.fs / up.MCU_FIRMWARE_DIR
+        fw.mkdir(exist_ok=True)
+        for n in self.NAMES:
+            (fw / n).write_bytes(files.get(n.split(".")[0], b"first"))
+        (fw / "SHA256SUMS").write_text("".join("%s  %s\n" % (up.sha256(fw / n), n) for n in self.NAMES))
+        (fw / "VERSION").write_text(version + "\n")
+        self.s.control = self.tmp / "control"
+        for tool in ("IAPCommand", "ISPCommand"):
+            path = self.s.control / "1.3.0" / tool
+            path.parent.mkdir(parents=True, exist_ok=True)
+            # stand-in: flashes unless FAIL names the file
+            path.write_text('#!/bin/sh\necho "$1 $2" >> "%s"\n[ "$1" = "$FAIL" ] || echo sendFileSuccessful\n'
+                            % (self.tmp / "flashes").as_posix())
+
+    def marker(self, commit):
+        (self.oc / "mcu-firmware.commit").write_text(commit + "\n1.3.0 0\n")
+
+    def queued(self):
+        pending = self.oc / "mcu-flash-pending"
+        return sorted(p.name for p in pending.glob("*.hex")) if (pending / "flash.sh").exists() else []
+
+    def run_logged(self, **kw):
+        (self.tmp / "log").write_text("")
+        self.assertTrue(self.s.sync_tunneled(**kw))
+        return (self.tmp / "log").read_text()
+
+    def power_on(self, fail=""):
+        """tunneled.sh's part: run the queued script, on this test's folders."""
+        script = self.oc / "mcu-flash-pending" / "flash.sh"
+        text = script.read_text().replace("/usr/data/opencreator", self.oc.as_posix())
+        text = text.replace("/usr/data/logs", self.tmp.as_posix()).replace("/tmp/oc-mcu", (self.tmp / "t").as_posix())
+        script.write_text(text)
+        (self.tmp / "flashes").write_text("")
+        subprocess.run(["sh", str(script)], check=True, env=dict(os.environ, FAIL=fail))
+        return [line.split()[0] for line in (self.tmp / "flashes").read_text().splitlines()]
+
+    def test_no_firmware_folder_is_fine(self):
+        self.assertNotIn("MCU", self.run_logged())
+
+    def test_firmware_the_installer_flashed_isnt_flashed_again(self):
+        self.firmware("abc123def")
+        self.marker("abc123def4567890")
+        self.assertIn("already up to date", self.run_logged())
+        self.assertEqual(self.queued(), [])
+
+    def test_unknown_firmware_flashes_every_board(self):
+        self.firmware("abc123def")
+        self.assertIn("switch the printer off and on", self.run_logged())
+        self.assertEqual(self.queued(), sorted(self.NAMES))
+
+    def test_no_mcu(self):
+        self.firmware("abc123def")
+        self.assertNotIn("MCU", self.run_logged(mcu=False))
+        self.assertEqual(self.queued(), [])
+
+    @unittest.skipUnless(os.name == "posix", "runs the power-on script")
+    def test_only_changed_boards_after_the_first_flash(self):
+        self.marker("0ld0ld0ld")
+        self.firmware("abc123def")
+        self.run_logged()
+        self.assertIn("still waiting", self.run_logged())
+        self.assertEqual(self.power_on(), list(self.NAMES))
+        self.assertEqual(self.queued(), [])
+        self.assertIn("already up to date", self.run_logged())
+        self.firmware("fed321cba", mainBoardGD=b"second")
+        self.run_logged()
+        self.assertEqual(self.queued(), ["mainBoardGD.hex"])
+        self.assertEqual(self.power_on(), ["mainBoardGD.hex"])
+        self.assertIn("already up to date", self.run_logged())
+
+    @unittest.skipUnless(os.name == "posix", "runs the power-on script")
+    def test_a_board_that_failed_is_tried_again(self):
+        self.firmware("abc123def")
+        self.run_logged()
+        self.assertEqual(self.power_on("levelBoard.hex").count("levelBoard.hex"), 3)
+        # still queued, now for the one that's left
+        self.run_logged()
+        self.assertEqual(self.queued(), ["levelBoard.hex"])
+        for _ in range(4):
+            self.power_on("levelBoard.hex")
+        self.assertEqual(self.queued(), [])         # gave up after 3 boots
+        self.assertIn("the last flash failed", self.run_logged())
+        self.assertEqual(self.power_on(), ["levelBoard.hex"])
+        self.assertIn("already up to date", self.run_logged())
+
+    @unittest.skipUnless(os.name == "posix", "runs the power-on script")
+    def test_the_installer_flashing_drops_the_records(self):
+        self.firmware("abc123def")
+        self.run_logged()
+        self.power_on()
+        self.marker("somethingelse")
+        self.run_logged()
+        self.assertEqual(self.queued(), sorted(self.NAMES))
+
+    def test_newer_firmware_replaces_what_is_queued(self):
+        self.firmware("abc123def")
+        self.run_logged()
+        self.firmware("fed321cba", eBoard=b"second")
+        self.run_logged()
+        self.assertEqual((self.oc / "mcu-flash-pending" / "eBoard.hex").read_bytes(), b"second")
+
+    def test_the_installers_queued_flash_is_left_alone(self):
+        self.firmware("abc123def")
+        pending = self.oc / "mcu-flash-pending"
+        pending.mkdir()
+        (pending / "flash.sh").write_text("installer\n")
+        self.assertIn("run oc-tunneled again", self.run_logged())
+        self.assertEqual((pending / "flash.sh").read_text(), "installer\n")
+
+    def test_damaged_firmware_isnt_queued(self):
+        self.firmware("abc123def")
+        (self.fs / up.MCU_FIRMWARE_DIR / "eBoard.hex").write_bytes(b"damaged")
+        self.assertIn("doesn't match", self.run_logged())
+        self.assertEqual(self.queued(), [])
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -827,7 +1072,7 @@ class UpdateModeTest(unittest.TestCase):
         self.s.api = lambda path, method="GET", body=None, timeout=10: \
             self.console.append(body["script"]) if body else None
         real = self.s.update_pass
-        self.s.update_pass = lambda: (self.passes.append(1), real())[1]
+        self.s.update_pass = lambda *a, **k: (self.passes.append(1), real(*a, **k))[1]
         self.s.sync_kalico = lambda: None
         self.s.sync_mcu = lambda: None
         self.s.restart_klipper = lambda conflicts: None
@@ -901,6 +1146,42 @@ class UpdateModeTest(unittest.TestCase):
         self.assertEqual(self.passes, [])
         self.assertFalse(self.s.request_file.exists())      # not left to fire mid-print later
         self.assertTrue(any("not while printing" in c and "TYPE=error" in c for c in self.console))
+
+    def test_request_force_commit_overwrites_changed_file(self):
+        self.set_mode("mode: manual\n")
+        edited = V1.replace(b"x: 1", b"x: 9") + SAVE
+        (self.config / "p.cfg").write_bytes(edited)
+        self.commit(V2)
+        sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=str(self.repo), check=True,
+                             stdout=subprocess.PIPE, text=True).stdout.strip()
+        self.s.request_file.write_text("1\n%s\n" % sha)
+        self.s.tick()
+        self.assertEqual(self.passes, [1])
+        self.assertEqual((self.config / "p.cfg").read_bytes(), V2 + b"\n" + SAVE)
+        self.assertEqual((self.config / "p.cfg.mine").read_bytes(), edited)
+        self.assertIn("FORCE update", self.log())
+        self.assertTrue(any("OC_UPDATE: done" in c for c in self.console))
+
+    def test_request_force_all_resets_config_and_keeps_calibration(self):
+        self.set_mode("mode: manual\n")
+        edited = V1.replace(b"x: 1", b"x: 9") + SAVE
+        (self.config / "p.cfg").write_bytes(edited)
+        self.s.request_file.write_text("1\nall\n")       # template V1 is unchanged
+        self.s.tick()
+        self.assertEqual(self.passes, [1])
+        self.assertEqual((self.config / "p.cfg").read_bytes(), V1 + b"\n" + SAVE)
+        self.assertEqual((self.config / "p.cfg.mine").read_bytes(), edited)
+        self.assertIn("forced overwrite for configs: all defaults", self.log())
+        self.assertTrue(any("OC_UPDATE: done" in c for c in self.console))
+
+    def test_request_bad_force_commit_is_refused_before_applying(self):
+        self.set_mode("mode: manual\n")
+        self.commit(V2)
+        self.s.request_file.write_text("1\nnot-a-hash\n")
+        self.s.tick()
+        self.assertEqual(self.passes, [])
+        self.assertFalse((self.config / "p.cfg").exists())
+        self.assertTrue(any("invalid commit hash" in c and "TYPE=error" in c for c in self.console))
 
     def test_request_refused_when_off(self):
         self.set_mode("mode: off\n")

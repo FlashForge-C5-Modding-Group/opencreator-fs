@@ -39,9 +39,10 @@ Both are in Fluidd's Calibrations. Printers set up before a macro was added to
 by `25-fluidd-macros.sh`); macros already placed stay where they are.
 
 Corrections saved before the lag-compensated mainboard firmware
-(`ripple_<n>`) are ignored. While a motor has only those, Kalico lists a
+(`ripple_<n>`) are ignored, and the stock damping wasn't made for it. While the
+X or Y motor has no `vfa_<n>`, also if it was never calibrated, Kalico lists a
 Klipper warning and `_OC_VFA_RECALIBRATE_CHECK` shows a red console error and
-a **RECALIBRATE VFA NOW** dialog at every start (not during first setup or a
+a **CALIBRATE VFA NOW** dialog at every start (not during first setup or a
 print), with a red **Calibrate now** button that runs `VFA_MOTORS`.
 
 How the calibration works is in Kalico's `docs/Creator5_Motor_Tuning.md`

@@ -3,3 +3,6 @@ mcu-firmware/*.hex -text
 
 # Kernel modules: loaded as built, SHA256SUMS covers the exact bytes
 fs/usr/data/opencreator/startup/usb-modules/*.ko binary
+
+# The Japanese letters of HappyScreen, loaded as built
+fs/usr/data/happyscreen/languages/*.bin binary

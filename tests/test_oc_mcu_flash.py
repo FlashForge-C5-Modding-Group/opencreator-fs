@@ -33,6 +33,7 @@ esac
 case "$*" in
     *printer/info*) printf '%s' '{"result":{"state":"ready"}}' ;;
     *print_stats*) printf '%s' '{"result":{"status":{"print_stats":{"state":"'"$MOONRAKER_STATE"'"}}}}' ;;
+    *TURN_OFF_HEATERS*) echo heaters off >> "$FLASH_MARKER" ;;
     *) printf '%s' '{}' ;;
 esac
 ''')
@@ -72,10 +73,22 @@ esac
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.marker.exists())
 
+    def test_big_log_is_cut_to_its_end(self):
+        log = self.tmp / "flash.log"
+        for size, kept in ((1000000, 1000000), (3000000, 1048576)):
+            log.write_bytes(b"x" * (size - 4) + b"end\n")
+            self.flash("standby")
+            text = log.read_bytes()
+            self.assertEqual(text.index(b"end\n") + 4, kept)
+            self.assertIn(b"mainboard: flashed", text)
+            self.assertFalse((self.tmp / "flash.log.new").exists())
+
     def test_confirmed_idle_allows_mainboard_flash(self):
         result = self.flash("standby")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.marker.read_text().strip(), "ISPCommand")
+        # a heater left on would shut its board down while Klippy is paused
+        self.assertEqual(self.marker.read_text().split("\n")[:2],
+                         ["heaters off", "ISPCommand"])
         self.assertIn("mainboard: flashed", result.stdout)
 
 

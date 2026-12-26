@@ -8,7 +8,8 @@ import jinja2
 ROOT = pathlib.Path(__file__).resolve().parents[1] / "fs" / "usr" / "data"
 CONFIG = ROOT / "config"
 MENUS = CONFIG / "printer.macro.cfg"
-SCREENS = (CONFIG / "grumpyscreen.cfg", ROOT / "grumpyscreen" / "grumpyscreen.cfg")
+SCREENS = (CONFIG / "grumpyscreen.cfg", ROOT / "grumpyscreen" / "grumpyscreen.cfg",
+           CONFIG / "happyscreen.cfg", ROOT / "happyscreen" / "happyscreen.cfg")
 # Commands that come from Python modules rather than gcode_macro sections, and
 # OC_PLUGINS/OC_PLUGIN_MARKET, which oc-plugin sync writes into config/plugins/ on the printer.
 NATIVE = {"DOCK_EXISTING_TOOL", "C5_BED_SOAK", "OC_PLUGINS", "OC_PLUGIN_MARKET"}
@@ -108,6 +109,53 @@ class MenusTest(unittest.TestCase):
         self.assertEqual(run("_LOAD_PICK", printer(), T="3"), ['RESPOND TYPE=command MSG="action:prompt_end"',
                                                                "C5_LOAD_FILAMENT TOOL=3"])
         self.assertEqual(run("LOAD_MENU", printer(homed="")), ["_MENU_NEED_HOME MENU=LOAD_MENU"])
+
+    def cold_pull_printer(self, filament=True, mounted=None, **args):
+        p = printer(**args)
+        p["creator5_toolchanger"] = {"active_tool": mounted}
+        for sensor in ("extruder", "extruder1", "extruder2", "extruder3"):
+            p["filament_switch_sensor %s_tool_start" % sensor] = {"filament_detected": filament}
+        return p
+
+    def test_cold_pull_asks_for_the_tool(self):
+        lines = run("C5_COLD_PULL", self.cold_pull_printer())
+        self.assertIn('RESPOND TYPE=command MSG="action:prompt_button T3|_C5_COLD_PULL_PICK T=3|primary"', lines)
+        self.assertEqual(run("_C5_COLD_PULL_PICK", printer(), T="3")[-1], "C5_COLD_PULL T=3")
+        self.assertEqual(run("C5_COLD_PULL", self.cold_pull_printer(homed="xy")),
+                         ["_MENU_NEED_HOME MENU=C5_COLD_PULL"])
+
+    def test_cold_pull_temperatures(self):
+        for t, hot in (("0", 255.0), ("1", 250), ("2", 250), ("3", 250)):
+            lines = run("C5_COLD_PULL", self.cold_pull_printer(mounted=int(t)), T=t)
+            self.assertEqual(lines, ["_C5_COLD_PULL_RUN T=%s HOT=%s PULL=90.0" % (t, float(hot))])
+        self.assertEqual(run("C5_COLD_PULL", self.cold_pull_printer(), T="1", HOT="280", PULL="100"),
+                         ["_C5_COLD_PULL_RUN T=1 HOT=280.0 PULL=100.0"])
+
+    def test_cold_pull_refuses_before_moving(self):
+        good = self.cold_pull_printer
+        for p, params in (
+            (good(state="printing"), {}), (good(state="paused"), {"T": "1"}), (good(homed="xy"), {"T": "1"}),
+            (good(filament=False), {"T": "0"}), (good(filament=False), {"T": "1"}), (good(mounted=2), {"T": "1"}),
+            (good(), {"T": "4"}), (good(), {"T": "1", "HOT": "400"}), (good(), {"T": "1", "PULL": "200"}),
+        ):
+            with self.subTest(params=params), self.assertRaises(Raised):
+                run("C5_COLD_PULL", p, **params)
+
+    def test_cold_pull_order(self):
+        lines = run("_C5_COLD_PULL_RUN", printer(), T="1", HOT="250.0", PULL="90.0")
+        order = ["AFC_SELECT_TOOL TOOL=extruder1", "C5_MOVE_TO_PURGE_BUCKET",
+                 "SET_HEATER_TEMPERATURE HEATER=extruder1 TARGET=250.0",
+                 "TEMPERATURE_WAIT SENSOR=extruder1 MINIMUM=248.0", "G1 E40 F180",
+                 "_C5_COLD_PULL_OUT T=1 PULL=90.0"]
+        self.assertEqual([l for l in lines if l in order], order)
+        lines = run("_C5_COLD_PULL_OUT", printer(), T="1", PULL="90.0")
+        order = ["SET_HEATER_TEMPERATURE HEATER=extruder1 TARGET=90.0",
+                 "TEMPERATURE_WAIT SENSOR=extruder1 MINIMUM=87.0 MAXIMUM=93.0", "M83", "G1 E-20 F300", "G1 E-80 F600"]
+        self.assertEqual([l for l in lines if l in order], order)
+        self.assertTrue(any("Stuck, try 100°C|_C5_COLD_PULL_OUT T=1 PULL=100.0" in l for l in lines))
+        self.assertFalse(any("Stuck" in l for l in run("_C5_COLD_PULL_OUT", printer(), T="1", PULL="150.0")))
+        lines = run("_C5_COLD_PULL_DONE", printer(), T="0")
+        self.assertLess(lines.index("SET_HEATER_TEMPERATURE HEATER=extruder TARGET=0"), lines.index("AFC_UNSELECT_TOOL"))
 
     def test_calibration_menus_refuse_while_printing(self):
         for name in ("SHAPER_MENU", "SHAPER_GRAPH_MENU", "VFA_MENU", "VFA_GRAPH_MENU", "LEVEL_SAVE_MENU",

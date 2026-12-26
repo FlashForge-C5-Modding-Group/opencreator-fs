@@ -20,12 +20,18 @@ def macro_template(config, name):
     ).from_string(textwrap.dedent(gcode))
 
 
-def render_start(tool, tools, present=(), absent_sensors=(), sensors=None):
+def render_start(tool, tools, present=(), absent_sensors=(), sensors=None,
+                 chamber_wait=None, extra=None):
     printer = {
         "output_pin flow_calibration": {"value": 0.},
         "output_pin purge": {"value": 0.},
         "output_pin bed_leveling": {"value": 1.},
     }
+    if chamber_wait is not None:
+        printer["output_pin chamber_wait"] = {"value": float(chamber_wait)}
+        printer["heater_generic chamber_heater"] = {}
+        printer["configfile"] = {"settings": {
+            "heater_generic chamber_heater": {"max_temp": 65.}}}
     for index in range(4):
         if index not in absent_sensors:
             printer["filament_switch_sensor extruder%d_tool_start" % index] = {
@@ -38,10 +44,12 @@ def render_start(tool, tools, present=(), absent_sensors=(), sensors=None):
     messages = []
     def raise_error(message):
         raise ValueError(message)
+    params = {"TOOL": str(tool), "TOOLS": tools, "HOTEND": "220",
+              "FLOW_CALIBRATION": "0", "PURGE": "0"}
+    params.update(extra or {})
     output = macro_template(CONFIG, "_C5_PRINT_START_AFTER_BOOT").render({
         "printer": printer,
-        "params": {"TOOL": str(tool), "TOOLS": tools, "HOTEND": "220",
-                   "FLOW_CALIBRATION": "0", "PURGE": "0"},
+        "params": params,
         "rawparams": "",
         "action_raise_error": raise_error,
         "action_respond_info": lambda message: messages.append(message) or "",
@@ -115,6 +123,35 @@ class PrintStartFilamentTests(unittest.TestCase):
         self.assertIn("T3", messages[0])
 
 
+class PrintStartChamberWaitTests(unittest.TestCase):
+    WAIT = 'TEMPERATURE_WAIT SENSOR="heater_generic chamber_heater"'
+
+    def test_chamber_wait_heats_and_waits_before_homing(self):
+        output, _ = render_start(0, "0", {0}, chamber_wait=True,
+                                 extra={"CHAMBER": "60"})
+        lines = [line.strip() for line in output.splitlines() if line.strip()]
+        order = [lines.index(step) for step in (
+            "M140 S0.0",
+            "SET_HEATER_TEMPERATURE HEATER=chamber_heater TARGET=60.0",
+            self.WAIT + " MINIMUM=60.0",
+            "C5_HOME_FOR_PRINT")]
+        self.assertEqual(order, sorted(order))
+
+    def test_chamber_target_is_capped_at_the_heater_max(self):
+        output, _ = render_start(0, "0", {0}, chamber_wait=True,
+                                 extra={"CHAMBER": "80"})
+        self.assertIn(self.WAIT + " MINIMUM=65.0", output)
+
+    def test_no_wait_before_homing_when_off_or_no_target(self):
+        for wait, extra in ((False, {"CHAMBER": "60"}), (True, {}),
+                            (None, {"CHAMBER": "60"})):
+            with self.subTest(wait=wait, extra=extra):
+                output, _ = render_start(0, "0", {0}, chamber_wait=wait,
+                                         extra=extra)
+                self.assertIn("C5_HOME_FOR_PRINT", output)
+                self.assertNotIn("chamber_heater", output)
+
+
 def render_entry(params, maps):
     printer = {"AFC": {"lanes": ["extruder%d" % i for i in range(4)]}}
     for head, tool in enumerate(maps):
@@ -147,10 +184,29 @@ class PrintStartMappingTests(unittest.TestCase):
         self.assertIn('TOOL="3" HOTEND3="240"', output)
 
 
-def render_runout(name, tool, sensors, temp=220, commands=()):
+class PrintStartLightTests(unittest.TestCase):
+    def light(self, back, printer):
+        out = macro_template(CONFIG, "_OC_LIGHT").render(back=back, printer=printer)
+        return [line.strip() for line in out.splitlines() if line.strip() and not line.startswith("#")]
+
+    def test_light_comes_back_first(self):
+        output = macro_template(CONFIG, "C5_PRINT_START").render(
+            printer={}, params={"TOOL": "0"}, rawparams="")
+        self.assertLess(output.index("_OC_LIGHT"), output.index("_C5_PRINT_START_AFTER_BOOT"))
+        self.assertEqual(self.light(0.6, {"led chamber_led": {}}), [
+            "SET_LED LED=chamber_led WHITE=0.6",
+            "SET_GCODE_VARIABLE MACRO=_OC_LIGHT VARIABLE=back VALUE=0"])
+
+    def test_light_left_alone(self):
+        self.assertEqual(self.light(0, {"led chamber_led": {}}), [])   # not turned off by the screen
+        self.assertEqual(self.light(1, {}), [])
+
+
+def render_runout(name, tool, sensors, temp=220, commands=(), docked=0):
     printer = {
         "gcode_macro C5_FILAMENT_RUNOUT": {
             "tool": tool, "temp": temp, "load_length": 120, "load_speed": 8,
+            "docked": docked,
         },
         "extruder": {"target": 215.},
         "extruder1": {"target": 216.},
@@ -164,11 +220,14 @@ def render_runout(name, tool, sensors, temp=220, commands=()):
 
 
 class RunoutWaitTests(unittest.TestCase):
-    def render_runout_macro(self, params, z=10.):
+    def render_runout_macro(self, params, z=10., delay=False):
+        printer = {"extruder1": {"target": 220., "can_extrude": True},
+                   "toolhead": {"position": {"z": z}, "axis_maximum": {"z": 300.}}}
+        if delay:
+            printer["output_pin runout_delay"] = {"value": 1.}
         return macro_template(FILAMENT_CONFIG, "C5_FILAMENT_RUNOUT").render(
-            printer={"extruder1": {"target": 220., "can_extrude": True},
-                     "toolhead": {"position": {"z": z}, "axis_maximum": {"z": 300.}}},
-            params=params, retract_length=100, retract_speed=10)
+            printer=printer, params=params, retract_length=100, retract_speed=10,
+            runout_park_x=125, runout_park_y=125)
 
     def test_runout_without_backup_waits_at_the_bucket(self):
         output = self.render_runout_macro({"TOOL": "1"})
@@ -176,6 +235,19 @@ class RunoutWaitTests(unittest.TestCase):
                         output.index("C5_MOVE_TO_PURGE_BUCKET"))
         self.assertLess(output.index("C5_MOVE_TO_PURGE_BUCKET"),
                         output.index("_OC_RUNOUT_PROMPT"))
+
+    def test_runout_delay_docks_and_centres_the_carriage_before_asking(self):
+        output = self.render_runout_macro({"TOOL": "1"}, delay=True)
+        self.assertNotIn("C5_MOVE_TO_PURGE_BUCKET", output)
+        order = [output.index(step) for step in (
+            "G1 E-100", "C5_TOOL_DOCK", "VARIABLE=docked VALUE=1",
+            "G1 X125 Y125", "_OC_RUNOUT_PROMPT")]
+        self.assertEqual(order, sorted(order))
+
+    def test_runout_delay_still_switches_to_a_backup_tool(self):
+        output = self.render_runout_macro({"TOOL": "1", "TO": "2"}, delay=True)
+        self.assertIn("_OC_RUNOUT_SWITCH TO=2", output)
+        self.assertNotIn("C5_TOOL_DOCK", output)
 
     def test_runout_with_backup_lifts_then_switches_without_pausing(self):
         output = self.render_runout_macro({"TOOL": "1", "TO": "2"})
@@ -200,6 +272,21 @@ class RunoutWaitTests(unittest.TestCase):
         self.assertIn("RESUME PURGE_LENGTH=120 PURGE_SPEED=8", output)
         self.assertNotIn("C5_TOOL_PURGE", output)
         self.assertNotIn("G1 E5", output)
+        self.assertNotIn("AFC_SELECT_TOOL", output)
+
+    def test_load_picks_up_a_docked_tool_before_resuming(self):
+        output = render_runout("_OC_RUNOUT_LOAD_CONTINUE", 1, {
+            "filament_switch_sensor extruder1_tool_start": {
+                "filament_detected": True},
+        }, docked=1)
+        self.assertLess(output.index("TEMPERATURE_WAIT"),
+                        output.index("AFC_SELECT_TOOL TOOL=extruder1"))
+        self.assertLess(output.index("AFC_SELECT_TOOL TOOL=extruder1"),
+                        output.index("RESUME PURGE_LENGTH=120 PURGE_SPEED=8"))
+
+    def test_docked_prompt_says_the_tool_is_docked(self):
+        self.assertIn("T1 is docked", render_runout("_OC_RUNOUT_PROMPT", 1, {}, docked=1))
+        self.assertNotIn("is docked", render_runout("_OC_RUNOUT_PROMPT", 1, {}))
 
     def test_load_clears_the_new_filament_mark_after_its_purge(self):
         sensors = {"filament_switch_sensor extruder1_tool_start": {
@@ -312,7 +399,8 @@ class StopMacroMachine:
 
     def __init__(self, attached=None, selected="extruder", current_load=None,
                  homed="xyz", lower_bed=True, sensor_error=None,
-                 cached_tool=None, state="printing", z=245., park=None):
+                 cached_tool=None, state="printing", z=245., park=None,
+                 dock_on_cancel=None):
         self.attached = attached
         self.sensor_error = sensor_error
         self.cached_tool = cached_tool
@@ -331,6 +419,10 @@ class StopMacroMachine:
         if park is not None:
             self.status["output_pin park_carriage_on_end"] = {
                 "value": float(park)}
+        # dock_on_cancel=None models a Kalico without the switch (default on).
+        if dock_on_cancel is not None:
+            self.status["output_pin dock_on_cancel"] = {
+                "value": float(dock_on_cancel)}
         self.parked_empty = None
         self.heaters = [220., 215., 210., 205., 60.]
         self.fans = {0: 1., 2: 1., 3: 1.}
@@ -387,22 +479,24 @@ class StopMacroMachine:
         def raise_error(message):
             raise ValueError(message)
 
-        if name in self.MACROS:
+        words = name.split()
+        command = words[0]
+        if command in self.MACROS:
+            params = {}
+            for word in words[1:]:
+                if "=" in word:
+                    key, value = word.split("=", 1)
+                    params[key] = value.strip('"')
             # Klipper renders each nested macro when its command executes,
             # but completes that render before executing any of its G-code.
-            rendered = macro_template(CONFIG, name).render(
-                printer=self, params={}, rawparams="",
+            rendered = macro_template(CONFIG, command).render(
+                printer=self, params=params, rawparams="",
                 action_raise_error=raise_error,
                 action_respond_info=lambda text: self.messages.append(text) or "")
             for line in rendered.splitlines():
                 line = line.split("#", 1)[0].strip()
                 if line:
                     self.execute(line)
-            return
-        words = name.split()
-        command = words[0]
-        if command in self.MACROS:
-            self.execute(command)
             return
         self.commands.append(name)
         if command == "CANCEL_PRINT_BASE":
@@ -452,8 +546,32 @@ class StopMacroMachine:
             self.variables[(fields["MACRO"], fields["VARIABLE"])] = fields["VALUE"]
         elif command not in ("M400", "STEPPER_RESONANCE_DAMP_DISABLE",
                              "SET_PAUSE_NEXT_LAYER", "SET_PAUSE_AT_LAYER",
-                             "SET_SKEW"):
+                             "SET_SKEW", "_OC_PRINT_SWITCHES_RESTORE"):
             raise AssertionError("Unmodelled command: %s" % name)
+
+
+class PrintSwitchOverrideTests(unittest.TestCase):
+    def render(self, name, printer, params):
+        lines = macro_template(CONFIG, name).render(printer=printer, params=params)
+        return [line.strip() for line in lines.splitlines() if line.strip()]
+
+    def test_override_sets_the_switch_and_remembers_the_old_value(self):
+        printer = {"output_pin purge_wipe": {"value": 0.},
+                   "output_pin runout_delay": {"value": 1.}}
+        lines = self.render("_OC_PRINT_SWITCHES", printer,
+                            {"PURGE_WIPE": "1", "RUNOUT_DELAY": "1"})
+        self.assertIn("SET_PIN PIN=purge_wipe VALUE=1", lines)
+        # already on: left alone and not restored
+        self.assertFalse(any("PIN=runout_delay" in line for line in lines))
+        self.assertIn("SET_GCODE_VARIABLE MACRO=_OC_PRINT_SWITCHES "
+                      "VARIABLE=restore VALUE=\"'purge_wipe=0'\"", lines)
+
+    def test_print_stop_restores_what_print_start_changed(self):
+        printer = {"gcode_macro _OC_PRINT_SWITCHES":
+                   {"restore": "purge_wipe=0,runout_delay=1"}}
+        lines = self.render("_OC_PRINT_SWITCHES_RESTORE", printer, {})
+        self.assertEqual(lines[:2], ["SET_PIN PIN=purge_wipe VALUE=0",
+                                     "SET_PIN PIN=runout_delay VALUE=1"])
 
 
 class PrintStopTests(unittest.TestCase):
@@ -597,6 +715,34 @@ class PrintStopTests(unittest.TestCase):
                 machine = StopMacroMachine(attached=1, state=state, park=True)
                 machine.execute("CANCEL_PRINT")
                 self.assertEqual(machine.parked_empty, parked)
+
+    def test_cancel_with_dock_on_cancel_off_leaves_the_tool_on_the_head(self):
+        machine = StopMacroMachine(attached=1, selected="extruder1",
+                                   dock_on_cancel=False)
+        machine.execute("CANCEL_PRINT")
+        self.assert_shutdown(machine)
+        self.assertEqual(machine.docked, [])
+        self.assertEqual(machine.afc_unselect_count, 0)
+        self.assertTrue(machine.mapping_reset)
+        self.assertFalse(machine.motors_enabled)
+        self.assertTrue(machine.end_tune_restored)
+
+    def test_cancel_with_dock_on_cancel_on_or_missing_docks(self):
+        for dock_on_cancel in (True, None):
+            with self.subTest(dock_on_cancel=dock_on_cancel):
+                machine = StopMacroMachine(attached=1, selected="extruder1",
+                                           dock_on_cancel=dock_on_cancel)
+                machine.execute("CANCEL_PRINT")
+                self.assert_cleanup(machine)
+                self.assertEqual(machine.docked, [1])
+                self.assertEqual(machine.afc_unselect_count, 1)
+
+    def test_normal_print_stop_ignores_dock_on_cancel_off(self):
+        machine = StopMacroMachine(attached=1, selected="extruder1",
+                                   dock_on_cancel=False)
+        machine.execute("C5_PRINT_STOP")
+        self.assert_cleanup(machine)
+        self.assertEqual(machine.docked, [1])
 
     def test_idle_cancel_does_not_run_stop_motion(self):
         machine = StopMacroMachine(attached=1, state="standby")

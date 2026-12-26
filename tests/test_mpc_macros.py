@@ -351,6 +351,99 @@ class PrintStartPurgeLineTests(unittest.TestCase):
         self.assertEqual(self.lines(purge=1., purge_line=None), 1)
         self.assertEqual(self.lines(purge=0., purge_line=None), 0)
 
+    def tool_lines(self, purge_line, purge_line_all, params=None):
+        printer = {
+            "output_pin flow_calibration": {"value": 0.},
+            "output_pin purge": {"value": 0.},
+            "output_pin bed_leveling": {"value": 0.},
+            "output_pin purge_line": {"value": purge_line},
+            "output_pin purge_line_all_tools": {"value": purge_line_all},
+            "bed_mesh": {"profiles": {}},
+            "creator5_toolchanger": {"build_plate_detected": True},
+            "gcode_macro _KAMP_Settings": {"purge_margin": 10.,
+                                           "purge_tool_spacing": 8.},
+            "exclude_object": {"objects": [
+                {"polygon": [[100., 100.], [150., 150.]]}]},
+            "toolhead": {"axis_minimum": {"x": 0., "y": 0.},
+                         "axis_maximum": {"x": 300., "y": 300.}},
+        }
+        for index in range(4):
+            printer["filament_switch_sensor extruder%d_tool_start" % index] = {
+                "filament_detected": True}
+        start = {"TOOL": "0", "HOTEND": "220", "PURGE": "0",
+                 "USED_TOOLS": "0,3"}
+        start.update(params or {})
+        active, calls = None, []
+        for line in steps(render_print_start(printer, start)):
+            if line.startswith("AFC_SELECT_TOOL TOOL="):
+                active = line.split("=", 1)[1]
+            elif line.startswith("LINE_PURGE"):
+                calls.append((active, line))
+        return calls
+
+    def test_every_tool_switch_works_without_purge_line(self):
+        self.assertEqual(self.tool_lines(0., 1.), [
+            ("extruder3", "LINE_PURGE MARGIN=18.0"),
+            ("extruder", "LINE_PURGE"),
+        ])
+
+    def test_both_purge_line_switches_draw_each_tool_once(self):
+        # Three used tools, including the print tool and a duplicate in TOOLS.
+        calls = self.tool_lines(1., 1., {"TOOLS": "0,3", "USED_TOOLS": "0,3,1"})
+        self.assertEqual(calls, [
+            ("extruder3", "LINE_PURGE MARGIN=26.0"),
+            ("extruder1", "LINE_PURGE MARGIN=18.0"),
+            ("extruder", "LINE_PURGE"),
+        ])
+
+    def test_purge_line_alone_draws_only_the_print_tool_once(self):
+        self.assertEqual(self.tool_lines(1., 0.), [("extruder", "LINE_PURGE")])
+
+    def test_all_tools_param_overrides_switches(self):
+        self.assertEqual(self.tool_lines(1., 0., {"PURGE_LINE": "0",
+                                                  "PURGE_LINE_ALL_TOOLS": "1"}), [
+            ("extruder3", "LINE_PURGE MARGIN=18.0"),
+            ("extruder", "LINE_PURGE"),
+        ])
+        self.assertEqual(self.tool_lines(1., 1., {"PURGE_LINE_ALL_TOOLS": "0"}),
+                         [("extruder", "LINE_PURGE")])
+        self.assertEqual(self.tool_lines(0., 0., {"PURGE_LINE_ALL_TOOLS": "0"}), [])
+
+
+class PrintStartBedSoakTests(unittest.TestCase):
+
+    def test_heated_bed_soaks_before_any_mesh_path(self):
+        for level, profiles, mesh_command in (
+            (1, {}, "BED_MESH_CALIBRATE ADAPTIVE=1"),
+            (0, {"default": {}}, "BED_MESH_PROFILE LOAD=default"),
+            (0, {}, None),
+        ):
+            with self.subTest(level=level, profiles=profiles):
+                out = self.commands(bed=60, level=level, profiles=profiles)
+                soak = out.index("C5_BED_SOAK")
+                self.assertEqual(out.count("C5_BED_SOAK"), 1)
+                self.assertLess(out.index(
+                    "TEMPERATURE_WAIT SENSOR=heater_bed MINIMUM=60.0"), soak)
+                self.assertLess(soak, out.index(mesh_command or "SMART_PARK"))
+
+    def test_unheated_bed_skips_soak(self):
+        out = self.commands(bed=0, level=1, profiles={})
+        self.assertNotIn("C5_BED_SOAK", out)
+        self.assertIn("BED_MESH_CALIBRATE ADAPTIVE=1", out)
+
+    def commands(self, bed, level, profiles):
+        printer = {
+            "output_pin flow_calibration": {"value": 0.},
+            "output_pin purge": {"value": 0.},
+            "output_pin bed_leveling": {"value": level},
+            "bed_mesh": {"profiles": profiles},
+            "creator5_toolchanger": {"build_plate_detected": True},
+            "filament_switch_sensor extruder1_tool_start": {
+                "filament_detected": True},
+        }
+        return render_print_start(printer, {
+            "TOOL": "1", "HOTEND": "220", "BED": str(bed)})
+
 
 class PrintStartPreheatTests(unittest.TestCase):
 

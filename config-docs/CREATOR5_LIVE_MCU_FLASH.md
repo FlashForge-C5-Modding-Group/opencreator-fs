@@ -10,7 +10,7 @@ FlashForge's own flashing tools from `/usr/prog/PROGRAM/control/<version>/`, the
 
 `DIR` holds any of `eBoard.hex`, `heaterBoard.hex`, `levelBoard.hex` and `mainBoardGD.hex` (the loose files
 from a Kalico build); only the boards with a file are flashed. Not during a print. Log:
-`/usr/data/logs/oc-mcu-flash.log`.
+`/usr/data/logs/oc-mcu-flash.log` (over 2 MB, the next flash keeps only its last 1 MB).
 
 ## How each board gets flashed
 
@@ -27,11 +27,12 @@ skips their boot stage while a power-on doesn't.
 
 ## Steps
 
-1. Pause `08-mcu-wake.sh` (`SIGSTOP`), or it would release the boards from their boot stage.
-2. `C5_MCU_BOOTLOADER BOARDS=…` through Moonraker for the IAP boards; Klipper shuts down.
-3. Pause Klippy (`SIGSTOP`) so it leaves the UARTs alone, saving each port's settings.
-4. `IAPCommand` per board (3 tries, like `run.sh`), then `ISPCommand` for the mainboard.
-5. Restore the port settings, kill Klippy (`10-klipper.sh` starts it again) and resume the wake script,
+1. Turn all heaters off: with one on, its board shuts down while Klippy is paused.
+2. Pause `08-mcu-wake.sh` (`SIGSTOP`), or it would release the boards from their boot stage.
+3. `C5_MCU_BOOTLOADER BOARDS=…` through Moonraker for the IAP boards; Klipper shuts down.
+4. Pause Klippy (`SIGSTOP`) so it leaves the UARTs alone, saving each port's settings.
+5. `IAPCommand` per board (3 tries, like `run.sh`), then `ISPCommand` for the mainboard.
+6. Restore the port settings, kill Klippy (`10-klipper.sh` starts it again) and resume the wake script,
    which releases the boards still in their boot stage. A trap does this on any exit.
 
 ## Needs
@@ -49,4 +50,4 @@ skips their boot stage while a power-on doesn't.
   or reflashed by running `oc-mcu-flash` again or from USB.
 
 Tested live on a Creator 5 Pro: levelboard and mainboard reflashed with Klipper paused, and back to ready.
-SoC installs only; tunneled installs reach the boards through the socat bridge instead.
+SoC installs only; on a tunneled printer `oc-tunneled` queues the firmware for the next power-on (see `UPDATER.md`).

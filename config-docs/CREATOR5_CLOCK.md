@@ -46,8 +46,10 @@ printer's public IP once the network answers (`ipapi.co`, else `ip-api.com`;
 it retries every 20 s for up to 10 minutes). It turns the zone name into a TZ
 rule with `startup/timezones.txt` (built from the tz database) and saves it in
 `/usr/data/opencreator/timezone.auto`. If the timezone changed, it restarts
-HelixScreen, unless a print is running.
+HelixScreen or HappyScreen, unless a print is running.
 
 To set it yourself, put a zone name (`America/Toronto`) or a TZ rule
 (`EST5EDT,M3.2.0,M11.1.0`) in `/usr/data/opencreator/timezone`. That file wins
-and turns the lookup off. HelixScreen reads the timezone each time it starts.
+and turns the lookup off. Both screens read the timezone each time they start
+(`startup/screen-timezone.sh`). In HappyScreen it is used while Settings, Language,
+Clock is on Auto; a time zone picked there wins.

@@ -48,16 +48,39 @@ PLUGINS=/usr/data/opencreator/plugin-manager/oc-plugin
 [ -d /opt/bin ] && [ -f "$PLUGINS" ] && ln -sf "$PLUGINS" /opt/bin/oc-plugin
 [ -d /opt/bin ] && ln -sf /usr/data/opencreator/startup/commands/oc-switchscreen /opt/bin/oc-switchscreen
 
+# A build of Klipper's C code that was cut short can leave a c_helper.so that
+# does not load but is newer than its sources, so Klipper never builds it again.
+C_HELPER=$OC/klipper/klippy/chelper/c_helper.so
+remove_broken_c_helper() {
+    [ -f "$C_HELPER" ] || return 0
+    "$KPY" -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$C_HELPER" && return 0
+    log_launcher "c_helper.so is broken; deleting it so Klipper builds it again"
+    rm -f "$C_HELPER"
+}
+uptime_s() { cut -d. -f1 /proc/uptime; }  # the clock can jump at boot
+
+QUICK_EXITS=0
 while true; do
     if [ -x "$KPY" ]; then
         # Plugin modules and configs, redone before every start (Fluidd updates plugins with git pull)
         [ -f "$PLUGINS" ] && sh "$PLUGINS" sync --only klipper >> "$LAUNCHER_LOG" 2>&1
         log_launcher "Klippy is starting..."
+        STARTED=$(uptime_s)
 
         $NICE "$KPY" "$OC/klipper/klippy/klippy.py" "$OC/config/printer.cfg" -l "$OC/logs/printer.log" -a /tmp/uds
 
         log_launcher "Klippy exited; see $OC/logs/printer.log. Restarting in 3 s."
         log_launcher "ERR CODE 0 - Klippy"
+
+        if [ $(($(uptime_s) - STARTED)) -lt 60 ]; then
+            QUICK_EXITS=$((QUICK_EXITS + 1))
+        else
+            QUICK_EXITS=0
+        fi
+        if [ "$QUICK_EXITS" -ge 3 ]; then
+            QUICK_EXITS=0
+            remove_broken_c_helper
+        fi
     fi
     sleep 3
 done

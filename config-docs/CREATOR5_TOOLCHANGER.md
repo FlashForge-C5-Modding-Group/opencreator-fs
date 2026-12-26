@@ -62,6 +62,11 @@ zero; `toolchange_sensor_settle_ms` (50) gives the dock and mount switches
 time to settle before each check. `M400`, synchronous motor commands, and
 post-move dock/grab switch verification remain.
 
+Before travelling, a tool change lowers the bed to `safe_z` (10 mm). In a
+print sliced by object, it lowers the bed further, to the tallest part printed
+so far plus `by_object_z_clearance` (2 mm, the same margin PAUSE uses), so the
+head clears finished objects on its way to the docks and back.
+
 A change stops about six times to check switches, and the first move after
 each stop is scheduled `toolchange_start_delay` seconds ahead (0.1; the
 toolhead default is 0.25). The klippy log has one line per change with the
@@ -91,7 +96,7 @@ any client that shows Klipper prompts can answer it.
 | Bed Heat Soak | Do you want bed heat soaking enabled? | No / Yes | Sets the `bed_soak` switch |
 | Offsets and docking | Where the offsets come from, and the calibration commands if they're off | Next | Next page |
 | VFA compensation | Recommends recalibrating VFA once, what it does, and where to run it (VFA, under Calibrations) | Next | Next page; nothing runs |
-| Thank you! | Thanks for using OpenCreator, Public Beta 0.1.0, and the Discord link, https://discord.gg/RsdkqDtfww | Finish | Closes the dialog |
+| Thank you! | Thanks for using OpenCreator, Public Beta 0.2.0, and the Discord link, https://discord.gg/RsdkqDtfww | Finish | Closes the dialog |
 
 **Clog Detection.** With it on, a tool's filament wheel (`fm_exN`) stopping
 while that tool is printing and its filament switch still sees filament
@@ -99,10 +104,11 @@ pauses the print with `E0163 ... clog detected`. With it off, the wheel is
 ignored; running out of filament is still handled by the filament switch and
 AFC either way.
 
-**Bed heat soak.** With it on, print start waits at bed temperature for
-`bed_soak_minutes` (in `printer.creator5.cfg`) right before a fresh bed mesh,
-so the mesh is taken after the plate has finished warping. It only runs when
-the print makes a new mesh and the bed is heated.
+**Bed heat soak.** With it on, print start waits for the bed to reach its
+target, then soaks for `bed_soak_minutes` (configured in `printer.creator5.cfg`,
+2 minutes by default). This applies whether the print probes a fresh mesh,
+loads the saved `default` mesh, or runs without a mesh. Soak is skipped if the
+bed is unheated or the target is below `bed_soak_min_temp` (45 °C by default).
 
 **Bed mesh docks the tool first.** The probe is on the carriage, so
 `BED_MESH_CALIBRATE` (wrapped in `printer.mesh.cfg`; Klipper's own command is
@@ -376,6 +382,20 @@ print ends, pauses or is cancelled.
 - `NOZZLE_HOURS` shows the hours per head, e.g. `T0: 12.3 h`.
 - `RESET_NOZZLE_HOURS T=<0-3>` zeroes one head after its nozzle is swapped.
 
+## Maintenance reminder
+
+After 100 print hours a dialog lists what to clean and lubricate, in Fluidd,
+Mainsail and on the screen. It comes up within a minute after a print ends.
+
+- **Done** starts the count again. **Later** asks again after 10 more print hours,
+  or after the next print if Klipper was restarted.
+- `C5_MAINTENANCE` shows the dialog and the hours at any time.
+- `variable_every` in `[gcode_macro C5_MAINTENANCE]` (`printer.misc.cfg`) is the
+  number of print hours; `0` turns the reminder off.
+
+The count covers all heads and is kept as `c5_maintenance_seconds` in
+`c5_misc_variables.cfg`.
+
 ## Printing and AFC
 
 Virtual-SD jobs started through Moonraker/Mainsail or `SDCARD_PRINT_FILE`
@@ -444,7 +464,7 @@ and runtime G-code offsets. Partial Z results are not kept if XY probing fails.
 
 Fluidd's Fans & Outputs panel shows the virtual output pins **flow_calibration**,
 **purge**, **purge_line**, **bed_leveling**, **bed_soak**, **clog_detection**,
-**lower_bed_on_end**, **park_carriage_on_end**, **purge_wipe** (see Purge wipe),
+**lower_bed_on_end**, **dock_on_cancel**, **gentle_toolchange**, **park_carriage_on_end**, **purge_wipe** (see Purge wipe),
 **quiet_mode**,
 **startup_tune**, and
 **print_start_tune** controls as on/off switches (plus **chamber_heat_fan_full** on the Pro,
@@ -461,6 +481,10 @@ skipped entirely, except for a tool with new filament that wasn't loaded
 `C5_MISC_PURGE_LINE_ALL_TOOLS_ON`/`_OFF`, or `PURGE_LINE_ALL_TOOLS=1` per job)
 gives every tool in `TOOLS` and `USED_TOOLS` its own purge line after the mesh,
 each `purge_tool_spacing` (`KAMP_Settings.cfg`) further out, at its `HOTENDn`.
+It works on its own: `PURGE_LINE_ALL_TOOLS=1` draws every used tool's line even
+with `PURGE_LINE=0`. The print tool's line is drawn once, last; the other tools'
+lines are drawn once each before it, so enabling both switches does not repeat
+the print tool's line.
 The automatic virtual-SD start passes `HOTENDn` for the other used tools from
 Orca's `; nozzle_temperature_initial_layer`. Flow calibration remains independent and still extrudes its
 measurement strokes when enabled. Explicit manual `C5_TOOL_PURGE` and
@@ -470,8 +494,18 @@ but no longer clutter the macro buttons. `printer.misc.cfg` still provides
 `C5_MISC_BED_LEVEL_ON`/`C5_MISC_BED_LEVEL_OFF`, and `C5_MISC` reports both
 states. Fans & Outputs also shows **lower_bed_on_end**, which defaults off. Toggle it
 with `SET_PIN PIN=lower_bed_on_end VALUE=1` (or `VALUE=0`).
-Its startup default and travel speed are `lower_bed_on_end_default` and
-`lower_bed_speed` in `printer.creator5.cfg`. **park_carriage_on_end** (default off,
+Its startup default and travel speed are `lower_bed_on_end_default` and `lower_bed_speed` in `printer.creator5.cfg`. **dock_on_cancel** (default on,
+`C5_MISC_DOCK_ON_CANCEL_ON`/`_OFF`) controls docking when cancelling an active
+print. Off makes `CANCEL_PRINT` call `C5_PRINT_STOP DOCK=0`, which leaves the
+attached tool on the head and skips carriage parking; heaters and fans still
+turn off, and a normal print end uses the default `DOCK=1` so it still docks.
+**gentle_toolchange** (default off,
+`C5_MISC_GENTLE_TOOLCHANGE_ON`/`_OFF`) makes tool changes softer, about 4
+seconds instead of 3. It caps the speeds between and into the docks and the
+acceleration at `gentle_toolchange_speed`, `gentle_toolchange_contact_speed` and
+`gentle_toolchange_accel`, needs no restart, and can be switched during a print:
+the next change uses it.
+**park_carriage_on_end** (default off,
 `C5_MISC_PARK_CARRIAGE_ON_END_ON`/`_OFF`) runs `C5_PARK_CARRIAGE` after the print-end dock: the
 empty carriage moves inboard of the docks, then to `park_x`/`park_y` (back left,
 X5 Y250 by default). It is skipped unless X, Y and Z are homed, and never runs
@@ -486,8 +520,8 @@ the tool IDs in `TOOLS` (or just `TOOL` when `TOOLS` is omitted) and in
 `USED_TOOLS`, optionally checking each selected tool's flow over the bucket,
 and docks each straight after its purge. It then probes a fresh bed mesh if leveling is
 enabled (otherwise loads a saved `default` mesh if present), probes the bed
-center, picks the head back up, prints a purge line (when **purge_line** is
-on), and enters the file.
+center, picks the head back up, prints a purge line (when **purge_line** or
+**purge_line_all_tools** is on), and enters the file.
 
 On a Creator 5 Pro (a printer with `[heater_generic chamber_heater]`), the
 chamber heater is switched on together with the bed when `C5_PRINT_START` gets
@@ -552,8 +586,10 @@ bucket path still needs a hardware check; it is not the touchscreen's long
 straight-line XY path.
 
 The eboard check needs the extruder drivers in StealthChop
-(`stealthchop_threshold: 999999` on each `[tmc2209 extruder*]`); in
-SpreadCycle `SG_RESULT` stays near zero and no candidate ever passes.
+(`stealthchop_threshold: 999999` on each `[tmc2209 extruder*]`). The
+shipped config runs them in SpreadCycle (`stealthchop_threshold: 0`), where
+`SG_RESULT` stays near zero and no candidate ever passes, so the check can
+only be tried after switching all four sections to StealthChop.
 
 `PAUSE` and `RESUME` (`mainsail.cfg`) never raise the bed above the paused
 height. Before any travel, `PAUSE` lowers the bed `variable_z_clearance` (2 mm)
@@ -667,7 +703,8 @@ the modules before configuring feeder hardware that needs them.
 The **purge_wipe** switch (default off, `C5_MISC_PURGE_WIPE_ON`/`_OFF`,
 `purge_wipe_default` in `printer.creator5.cfg`) wipes the nozzle on a pad beside
 the purge spot after every `C5_TOOL_PURGE`: print start, filament load, runout
-continue and resume. It needs a wiper pad fixed to the frame next to the purge
+continue and resume. Notower purges skip it unless `variable_wipe` in
+`[gcode_macro _OC_NOTOWER]` is 1 (`C5_PURGE_WIPE_NOW`). It needs a wiper pad fixed to the frame next to the purge
 spot, such as the Creator 5 wiper mod at X265
 ([OC Purge Bin with Wiper](https://makerworld.com/en/models/3706096-oc-purge-bin-with-wiper-for-creator5)
 on MakerWorld). Stock printers have none, so leave it off without one.
@@ -677,7 +714,8 @@ X262.5).** When printing, the bed comes up to nozzle height and hits anything
 mounted over it. The firmware only knows the two pad corners; it can't see the
 mount.
 
-After the purge and its 5 mm retract, the part fan runs at full for 3 s so the
+After the purge and its 5 mm retract, the part fan runs at full for 2 s
+(`FAN_TIME`) so the
 purged strand hardens and the pad can knock it off. Then the nozzle strokes over
 the pad, and the fan goes back to its speed. The wipe moves only X and Y: the
 pad is on the frame, so the bed height doesn't matter. Its only Z move: if the
@@ -691,6 +729,23 @@ spot. The stroke count is always odd, so they end at the corner nearest it. Then
 the head goes back to the purge spot and leaves as it does after any purge.
 `C5_COOL_FOR_DOCK` is unchanged: it still uses the front wiper, which is on the
 bed and never used mid-print.
+
+**Circle wipe.** `SHAPE=CIRCLE` wipes in loops of a circle instead of strokes.
+The circle's centre walks along the pad's long side, from the end farther from
+the purge spot to the nearer one, over `LOOPS` loops (1 to 200, 30 by
+default). Its `DIAMETER` (0.5 to 13 mm, 3 by default) is capped to the pad's
+short side, so asking for more than the pad is wide gives a circle exactly as
+wide as the pad. Each circle is drawn as 48 straight moves. `C5_PURGE_WIPE_TRACE`
+shows three loops of it. `SHAPE=STROKES` (or `STRAIGHT`) goes back to strokes.
+
+**Wipe acceleration.** `ACCEL=` (mm/s²) sets the acceleration of the wipe
+moves, for either shape. A fast wipe with many strokes jolts the head at every
+stroke end; a lower acceleration softens that without slowing the strokes
+much. Measured on one Creator 5 Pro with 25 strokes on the X265 pad: 8000 mm/s²
+at 12000 mm/min ran smoother than 30000 mm/s² at 8000 mm/min, and was quicker
+(2.12 s against 2.36 s). The printer's acceleration is put back after the wipe,
+so a wipe mid-print never leaves the print at the wipe's. `ACCEL=0`, or leaving
+it unset, keeps the printer's own.
 
 The pad ships set for that wiper mod, as measured on our printer: X265.5 Y246 to
 X267 Y258, 25 strokes at 4500 mm/min, along Y from Y246 to Y258, stepping
@@ -740,8 +795,10 @@ still runs and the wipe is skipped with "Not wiping:" and the reason.
 `RESUME` skips its 3 s fan blast when the purge just wiped, because the wipe ran
 the fan itself. A wipe skipped by the check still gets the fan. Status fields:
 `purge_wipe_x1`, `purge_wipe_y1`, `purge_wipe_x2`, `purge_wipe_y2`,
-`purge_wipe_passes`, `purge_wipe_speed`, `purge_wipe_min_x`, `purge_wipe_max_x`,
-`purge_wipe_min_y`, and `purge_wiped` (true when the last `C5_TOOL_PURGE` wiped).
+`purge_wipe_passes`, `purge_wipe_speed`, `purge_wipe_shape`,
+`purge_wipe_circle_diameter`, `purge_wipe_circle_loops`, `purge_wipe_accel` (0
+when unset), `purge_wipe_fan_seconds`, `purge_wipe_min_x`, `purge_wipe_max_x`, `purge_wipe_min_y`, and
+`purge_wiped` (true when the last `C5_TOOL_PURGE` wiped).
 
 ### Set up and test your pad
 
@@ -763,7 +820,7 @@ flush on its clip. The pad is already set: start at step 4.
 5. Turn the wipe on: `C5_MISC_PURGE_WIPE_ON`.
 6. Hot check: `C5_AUTO_NOZZLE_Z T=0 HOTEND=220` heats T0 and sets its nozzle
    Z, then `C5_TOOL_PURGE LENGTH=20` purges 20 mm. You should see the purge,
-   3 s of full fan, the strokes on the pad, the head back at the purge spot,
+   2 s of full fan, the strokes on the pad, the head back at the purge spot,
    then the fan back to its speed.
    `C5_LEAVE_PURGE_BUCKET` takes the head 5 mm out along X, out of the bucket
    corner.
@@ -780,6 +837,10 @@ flush on its clip. The pad is already set: start at step 4.
 | `C5_PURGE_WIPE` | Shows the pad, the stroke count and speed, and where a pad may sit. If the pad fails the check, it adds "Not wiping:" and the reason. |
 | `C5_PURGE_WIPE X1= Y1= X2= Y2=` | Sets and saves a new pad by two opposite corners. |
 | `C5_PURGE_WIPE PASSES= SPEED=` | Sets and saves the stroke count (1 to 25, odd) and the stroke speed (mm/min, 300 to 12000). Either one alone works. |
+| `C5_PURGE_WIPE SHAPE= DIAMETER= LOOPS=` | Sets and saves the shape (`STROKES` or `CIRCLE`), the circle's diameter (mm, 0.5 to 13, at most the pad's width) and its loops (1 to 200). Any one alone works. |
+| `C5_PURGE_WIPE ACCEL=` | Sets and saves the wipe moves' acceleration (mm/s², up to 100000). `ACCEL=0` keeps the printer's own. |
+| `C5_PURGE_WIPE FAN_TIME=` | Sets and saves how long the part fan runs at full before the wipe moves (seconds, 0 to 30, 2 by default). `purge_wipe_fan_seconds` in `[creator5_toolchanger]` sets the default. |
+| `C5_PURGE_WIPE_NOW` | Wipes now, from the purge spot, as after `C5_TOOL_PURGE`. For macros that purge on their own, such as notower. Does nothing with the switch off; away from the purge spot or with a failing pad it says "Not wiping:" and why. |
 | `C5_PURGE_WIPE_TRACE` | Runs the whole wipe trip slowly, with no purge and no fan. The nozzle may be cold. Needs a tool attached; refused during a print. |
 | `C5_AUTO_NOZZLE_Z T=<tool> HOTEND=<°C>` | Heats a tool and sets its nozzle Z: the setup for a test purge. |
 | `C5_TOOL_PURGE LENGTH=<mm>` | Purges at the purge spot. With the wipe on, then the fan, the strokes, and back to the purge spot. |

@@ -1,4 +1,6 @@
-# Creator 5 mainboard and power supply fans
+# Creator 5 fans
+
+The mainboard and power supply fans, and the speed signals of all fans that have one.
 
 `[c5_board_fans]` in `printer.base.cfg` (Kalico's `klippy/extras/c5_board_fans.py`) runs two fans on the
 mainboard, every second. It runs on its own timer, like Klipper's `controller_fan`, so long commands
@@ -53,6 +55,46 @@ hold and the settings.
 Other options, with their defaults: `mainboard_fan: pcb_fan`, `psu_fan: heat_ctl_fan`,
 `sensor: temperature_sensor mainboard_mcu`, `steppers: stepper_x, stepper_y, stepper_z`,
 `heaters: extruder, extruder1, extruder2, extruder3`.
+
+## Fan speeds (RPM)
+
+These fans report their speed. It shows in Fluidd and is `rpm` in each fan's Moonraker status:
+
+| Fan | Control pin | Speed pin |
+| --- | --- | --- |
+| Part cooling (`fanM106`) | `eboard:PB5` | `eboard:PB6` |
+| Mainboard (`pcb_fan`) | `PD14` | `PD15` |
+| Power supply (`heat_ctl_fan`) | `PE14` | `PE15` |
+| Chamber (`chamber_fan`, Pro) | `PE11` | `PE9` |
+| Chamber loop (`chamber_loop_fan`, Pro) | `PB10` | `PB11` |
+| Chamber cooling (`chamber_cool_fan`, Pro) | `PE5` | `PE6` |
+| Chamber heater (`chamber_heat_fan`, Pro) | `PD12` | `PD13` |
+
+The chamber loop fan stops below 30% power and then doesn't start again even at 60%, so it has
+`min_power: 0.3`: 1-100% run it at 30-100% power.
+
+The four hotend (heatbreak) fans have no speed signal at the heater board. All but the part cooling fan
+need mainboard firmware with the pulse counter; with older firmware there is no RPM and no fan watch for
+them (`tachometer_optional`), everything else works as before.
+
+## Fan watch
+
+`[c5_fan_watch]` warns when a fan that should run at `min_speed` (30%) or more stays under `min_rpm` (300)
+for `stop_time` (3 s), once it had `spinup_time` (5 s) to start:
+
+- **Chamber heater fan:** the chamber heater is turned off too. A print that is still waiting for the
+  chamber to warm up stops with that message; a print already running goes on without chamber heat.
+- **Mainboard fan:** a print is paused once the mainboard MCU reaches `pause_temp` (80 °C).
+- **The others:** only the warning.
+
+A fan is only watched once its speed signal has worked on this printer (`c5_fan_speed_seen` in
+`c5_misc_variables.cfg`). After replacing a fan with one without a speed wire, run
+`C5_FAN_WATCH FORGET=1`.
+
+```
+C5_FAN_WATCH             # every fan's speed and state
+C5_FAN_WATCH ENABLE=0    # no warnings or cutoff until restart (enabled: False to keep it off)
+```
 
 ## Needs
 

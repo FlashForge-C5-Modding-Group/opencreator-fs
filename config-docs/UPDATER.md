@@ -63,6 +63,19 @@ flash restarts Klipper, which would stop a command Klipper started.
   network is tried again at once, without waiting out its backoff.
 - The result is reported in the console: done, or finished with problems (see
   the log).
+- `OC_UPDATE FORCE=<commit>[,<commit>...]` (also `COMMITS=...`) forces the config
+  files changed by those unapplied checkout commits to take the template instead of
+  merging, as with an urgent update: the live file is replaced (its `SAVE_CONFIG`
+  block kept) and your copy is saved as `<file>.mine`. Only commits in the unapplied
+  history work, already-applied commits are ignored, and a commit needs its parent
+  in the checkout.
+- `OC_UPDATE FORCE=all` (also `FORCE=defaults`) replaces every live config file with
+  its template, even when the template hasn't changed since the last update. Each
+  file's `SAVE_CONFIG` block is kept, and the old file is saved as `<file>.mine`.
+  The same runs from a shell as
+  `opencreator_updater.py soc --once --force-commit <commit|all>` (repeatable), or
+  `sh /usr/data/opencreator/startup/commands/oc-update <commit|all>...` to leave a
+  request without running Moonraker's updater directly.
 - `soc --once` (below) ignores the mode: running it by hand is asking for it.
 
 ## How a config is merged
@@ -88,6 +101,12 @@ For each template it keeps a copy of the last version it applied, the **base**
    half-merged config would break, like a macro one file calls and a conflicted file
    defines (`_OC_TOOL_SWAP`). Without the last applied commit in the checkout, only the
    newest commit's message counts.
+
+Every check also looks for a hotend or bed with no `control` anywhere, which stops Klipper
+with `pid_profile: 'control' has to be specified`. An update that turned MPC off again left
+some printers like that. It puts `control = pid` back in the `SAVE_CONFIG` block and saves the
+old file as `printer.cfg.before-control-fix`; run `C5_PID_CALIBRATE` afterwards. A heater
+that has a `control`, like `mpc`, is left alone.
 
 Every check also repairs a live config with more than one `SAVE_CONFIG` block: it keeps
 the last one (the printer's calibration) and saves the old file as
@@ -168,10 +187,10 @@ The first run after install only notes the checkout's commit
   Moonraker checkout Moonraker calls invalid straight away (see
   [MOONRAKER_REPO.md](MOONRAKER_REPO.md)).
 - The nginx snippets in `/usr/data/nginx/conf.d` are updated.
-- GrumpyScreen's translations (`fs/usr/data/grumpyscreen/languages/*.json`) are copied
-  beside its binary in `/usr/data/grumpyscreen/languages`, only where GrumpyScreen is
-  installed. Languages you added yourself are kept. GrumpyScreen picks up changes the next
-  time it starts.
+- GrumpyScreen's and HappyScreen's translations (`fs/usr/data/grumpyscreen/languages` and
+  `fs/usr/data/happyscreen/languages`) are copied beside their binaries, only where that
+  screen is installed. Languages you added yourself are kept. The screen picks up changes
+  the next time it starts.
 - `/usr/prog/PROGRAM/software/firmwareExe` is updated only while it's the OpenCreator
   launcher, never over FlashForge's own binary, so a rollback to stock stays.
 
@@ -238,10 +257,20 @@ Over SSH on the printer, `oc-tunneled`:
 3. runs `opencreator_updater.py soc --tunneled`, which updates OpenCreator's own folders as
    described [above](#opencreators-own-folders-soc), including `tunneled` and the bridge's
    startup scripts. A new `oc-tunneled` itself arrives this way, so the first run after an
-   `oc-tunneled` change only takes effect from the run after it.
+   `oc-tunneled` change only takes effect from the run after it;
+4. queues the boards whose file in `mcu-firmware/` is newer for the next power-on. Switch the
+   printer off and on when nothing is printing (a reboot leaves the boards running, so they
+   can't be flashed). `tunneled.sh` flashes them before it starts the tunnel, for up to 3 boots
+   (`/usr/data/logs/oc-mcu-flash-pending.log`), and notes each flashed board in
+   `/usr/data/opencreator/mcu-flashed/`. Those notes decide what is new, since the SoC can't ask
+   the boards while the tunnel uses them. Before the first one, the commit the installer flashed
+   (`mcu-firmware.commit`) decides, and boards of unknown version are all flashed.
+   `oc-tunneled --no-mcu` skips this. Update Klipper on the SBC as well, so it matches;
+5. brings HappyScreen, if it's installed, to its latest release (`oc-switchscreen update`), since the
+   SBC's Moonraker can't. The screen restarts itself.
 
-Klipper and its config are on the SBC, which has its own updater, so configs, Kalico and MCU
-firmware are left alone. New startup scripts run from the next boot. `tunneled.sh` links the
+Klipper and its config are on the SBC, which has its own updater, so configs and Kalico are
+left alone. New startup scripts run from the next boot. `tunneled.sh` links the
 command into `/opt/bin` at boot. Until a printer has booted once with it, run it as
 `sh /usr/data/opencreator/tunneled/oc-tunneled`. It needs Entware's git and runs with
 `python-hf` (the installer puts it on tunneled printers too), Entware's Python or the printer's own Python 3.8.
@@ -253,7 +282,7 @@ running and waits up to a minute for the network time.
 ```sh
 # SoC: apply the checkout once and log to the terminal
 /usr/data/python-hf/bin/python3 /usr/data/opencreator/startup/opencreator_updater.py soc --once --stdout
-# Tunneled printer SoC: pull opencreator-fs and update OpenCreator's own folders
+# Tunneled printer SoC: pull opencreator-fs, update OpenCreator's own folders, queue MCU firmware
 oc-tunneled
 # SBC
 python3 ~/opencreator-tunnel/pi/opencreator-updater/update.py
