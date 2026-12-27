@@ -504,7 +504,9 @@ turn off, and a normal print end uses the default `DOCK=1` so it still docks.
 seconds instead of 3. It caps the speeds between and into the docks and the
 acceleration at `gentle_toolchange_speed`, `gentle_toolchange_contact_speed` and
 `gentle_toolchange_accel`, needs no restart, and can be switched during a print:
-the next change uses it.
+the next change uses it. The print speed (`M220`, the speed slider) applies to
+these changes and to the way back to the print, but never makes them faster than
+a normal change. Normal changes ignore it.
 **park_carriage_on_end** (default off,
 `C5_MISC_PARK_CARRIAGE_ON_END_ON`/`_OFF`) runs `C5_PARK_CARRIAGE` after the print-end dock: the
 empty carriage moves inboard of the docks, then to `park_x`/`park_y` (back left,
