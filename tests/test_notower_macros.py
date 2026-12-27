@@ -38,6 +38,8 @@ class NotowerArmingTests(unittest.TestCase):
             NOTOWER + "VARIABLE=densities VALUE=[0.0,0.0,1.27,0.0]",
             NOTOWER + "VARIABLE=retracts VALUE=[0.0,0.0,0.0,0.0]",
             NOTOWER + "VARIABLE=flows VALUE=[0.0,0.0,0.0,0.0]",
+            NOTOWER + "VARIABLE=seen VALUE=[0,0,0,0]",
+            NOTOWER + "VARIABLE=last VALUE=-1",
             NOTOWER + "VARIABLE=armed VALUE=1",
         ])
         armed = out.index(NOTOWER + "VARIABLE=armed VALUE=1")
@@ -96,6 +98,7 @@ class NotowerSwapTests(unittest.TestCase):
 
 class NotowerPurgeTests(unittest.TestCase):
     def purge(self, target, commands=(), **state):
+        state.setdefault("seen", [1, 1, 1, 1])
         printer = {
             "gcode": {"commands": {name: {} for name in commands}},
             "gcode_macro _OC_NOTOWER": notower_state(**state),
@@ -130,12 +133,14 @@ class NotowerPurgeTests(unittest.TestCase):
         # straight line back to the print starts clear of the bucket corner
         first_move = next(i for i, line in enumerate(out) if line.startswith("G1 E"))
         self.assertLess(out.index("SET_FAN_SPEED FAN=fanM106 SPEED=1"), first_move)
-        self.assertEqual(out[-6:], ["G1 E-1.0 F1200",
-                                    "SET_FAN_SPEED FAN=fanM106 SPEED=0.4",
-                                    "C5_LEAVE_PURGE_BUCKET",
-                                    "G90",
-                                    "G1 X250.000 Y250.000 F18000",
-                                    "RESTORE_GCODE_STATE NAME=OC_NOTOWER"])
+        self.assertEqual(out[-8:-1], ["G1 E-1.0 F1200",
+                                      NOTOWER + "VARIABLE=seen VALUE=[1,1,1,1]",
+                                      "SET_FAN_SPEED FAN=fanM106 SPEED=0.4",
+                                      "C5_LEAVE_PURGE_BUCKET",
+                                      "G90",
+                                      "G1 X250.000 Y250.000 F18000",
+                                      "RESTORE_GCODE_STATE NAME=OC_NOTOWER"])
+        self.assertEqual(out[-1], NOTOWER + "VARIABLE=last VALUE=1")
         self.assertEqual([line for line in out if line.startswith(("G4", "M400"))], [])
 
     def test_slicer_density_and_print_temperature_over_a_hotter_target(self):
@@ -173,8 +178,9 @@ class NotowerPurgeTests(unittest.TestCase):
         out = self.purge(230.0, commands=("C5_PURGE_WIPE_NOW",), grams=1.0,
                          temps=[0.0, 230.0, 0.0, 0.0], wipe=1)
         retract = out.index("G1 E-1.0 F1200")
-        self.assertEqual(out[retract:retract + 4], [
-            "G1 E-1.0 F1200", "C5_PURGE_WIPE_NOW",
+        self.assertEqual(out[retract:retract + 5], [
+            "G1 E-1.0 F1200", NOTOWER + "VARIABLE=seen VALUE=[1,1,1,1]",
+            "C5_PURGE_WIPE_NOW",
             "SET_FAN_SPEED FAN=fanM106 SPEED=0.4", "C5_LEAVE_PURGE_BUCKET"])
 
     def test_purge_fan_off_lets_the_purge_curl_then_the_wipe_cools_it(self):
@@ -194,6 +200,32 @@ class NotowerPurgeTests(unittest.TestCase):
         out = self.purge(230.0, grams=1.0, temps=[0.0, 230.0, 0.0, 0.0],
                          wipe=1)
         self.assertNotIn("C5_PURGE_WIPE_NOW", out)
+
+    def test_first_use_of_a_tool_keeps_the_filament_forward(self):
+        # The slicer pushes nothing out after a tool's first swap, so there
+        # is nothing to pull back
+        out = self.purge(230.0, grams=1.0, temps=[0.0, 230.0, 0.0, 0.0],
+                         retracts=[0.0, 3.0, 0.0, 0.0], seen=[1, 0, 0, 0])
+        self.assertFalse([line for line in out if line.startswith("G1 E-")])
+        self.assertIn(NOTOWER + "VARIABLE=seen VALUE=[1,1,0,0]", out)
+        self.assertEqual(out[-1], NOTOWER + "VARIABLE=last VALUE=1")
+
+    def test_second_swap_to_a_tool_retracts(self):
+        out = self.purge(230.0, grams=1.0, temps=[0.0, 230.0, 0.0, 0.0],
+                         retracts=[0.0, 3.0, 0.0, 0.0], seen=[0, 1, 0, 0])
+        self.assertIn("G1 E-3.0 F1200", out)
+        self.assertIn(NOTOWER + "VARIABLE=seen VALUE=[0,1,0,0]", out)
+
+    def test_same_tool_again_is_not_purged(self):
+        out = self.purge(230.0, grams=1.0, temps=[0.0, 230.0, 0.0, 0.0],
+                         seen=[0, 1, 0, 0], last=1)
+        # No trip to the bucket, no heating, no extrusion, no state change
+        self.assertEqual(out, [])
+
+    def test_other_tool_after_the_last_one_is_purged(self):
+        out = self.purge(230.0, grams=1.0, temps=[0.0, 230.0, 0.0, 0.0],
+                         seen=[1, 1, 0, 0], last=0)
+        self.assertIn("C5_MOVE_TO_PURGE_BUCKET SPEED=300 ACCEL=20000", out)
 
     def test_current_target_without_a_print_temperature(self):
         out = self.purge(245.0, grams=1.0, temps=[0.0, 0.0, 0.0, 0.0])
