@@ -19,6 +19,8 @@ sh "$SCRIPTS/06-sftp.sh"
 sh "$SCRIPTS/07-usb.sh"
 # eMMC at 100 MHz on FlashForge's kernels
 sh "$SCRIPTS/09-emmc-clock.sh" > /tmp/09-emmc-clock.sh.log 2>&1 &
+# The 2D graphics engine's driver, for the screens below
+sh "$SCRIPTS/35-2d-engine.sh"
 # No clock battery: set the clock from the network (it keeps doing so in the background), so
 # git's HTTPS and plugins see the right date. Not with FlashForge's libraries.
 (unset LD_LIBRARY_PATH; sh "$SCRIPTS/02-fixtime.sh")
