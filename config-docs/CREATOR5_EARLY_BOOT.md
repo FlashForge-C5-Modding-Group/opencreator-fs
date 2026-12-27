@@ -30,17 +30,20 @@ Log: `/tmp/early.log`.
 
 ## Boot progress screen
 
-When `driver.sh` starts OpenCreator, it also starts `firmware/bootlogo.sh`. Stock's S10 has already shown `/usr/prog/logo.jpeg`. The script draws `firmware/bootlogo/stage-N.jpg`, the same logo with a status line and a bar, using stock's `cmd_jpeg_display` (50 ms per frame). It moves on as each stage is reached and never goes back:
+When `driver.sh` starts OpenCreator, it also starts `firmware/bootlogo.sh`. Stock's S10 has already shown `/usr/prog/logo.jpeg`. The script follows the boot and tells `firmware/bootscreen` what to say; that program draws the same logo with the text and a moving bar straight to `/dev/fb0`. During a step the bar creeps on and a light runs along it.
 
-| Stage | Status | Reached when |
-|---|---|---|
-| 0 | Starting up | `driver.sh` starts OpenCreator |
-| 1 | Preparing the system | `app_startup.sh` has mounted `/etc` |
-| 2 | Starting OpenCreator | `firmwareExe` took the boot lock |
-| 3 | Starting services | `startup.sh` is launching the scripts |
-| 4 | Starting the touchscreen | `40-grumpyscreen.sh`, `41-helixscreen.sh` or `42-happyscreen.sh` was launched |
+| Text | Shown when |
+|---|---|
+| Starting up | `driver.sh` starts OpenCreator |
+| Preparing the system | `/etc` is mounted |
+| Starting OpenCreator | `firmwareExe` took the boot lock |
+| Updating board firmware, don't switch the printer off | firmware left for this power-on is being flashed |
+| Starting services | `startup.sh` (or `tunneled.sh`) is launching the scripts |
+| Starting the touchscreen | the touchscreen's program is about to start |
 
-It stops when HappyScreen, GrumpyScreen, HelixScreen or the boot video runs, when tunneled mode takes the boot, or after 3 minutes. It also unbinds the framebuffer console that custom kernels show boot messages on, as `41-helixscreen.sh` does. The frames come from `tools/gen-bootlogo.py`: the logo and title sit where the installer's boot logo has them, drawn at 800x480 and turned a quarter turn counter-clockwise for the portrait framebuffer. A boot that `app_startup.sh` takes over shows no progress.
+`40-grumpyscreen.sh`, `41-helixscreen.sh` and `42-happyscreen.sh` run `bootlogo.sh done` right before their program. `bootscreen` then goes on until that program draws: before each stroke it compares the bar with the screen's memory (through `/dev/mem`, since HappyScreen's 2D engine bypasses the processor's cache), so it never draws over it. After 60 s it stops, with the text still there: the touchscreen's program didn't start. Without a touchscreen UI it says "OpenCreator is running" after 3 minutes. A boot that `app_startup.sh` takes over shows no progress.
+
+The script also unbinds the framebuffer console that custom kernels show boot messages on, as `41-helixscreen.sh` does. The program's source and its build are in `tools/bootscreen`.
 
 ## Wi-Fi
 
@@ -65,6 +68,6 @@ OpenCreator boots afterwards as usual. A FlashForge update on the same stick sti
 | `/usr/prog/module/driver.sh` | installer (activation step), then the updater from `firmware/driver.sh` (only where `/usr/prog/module` exists); the installer's rollbacks remove it |
 | `/usr/prog/PROGRAM/software/firmwareExe` | installer and updater, from `firmware/firmwareExe` (never over FlashForge's ELF) |
 | `/usr/data/opencreator/firmware/{driver.sh,firmwareExe}` | updater, the copies it installs from |
-| `/usr/data/opencreator/firmware/{bootlogo.sh,bootlogo/}` | updater; `driver.sh` runs it from there |
+| `/usr/data/opencreator/firmware/{bootlogo.sh,bootscreen}` | updater; `driver.sh` runs it from there |
 
 User docs: [Early boot and recovery stick](https://github.com/FlashForge-C5-Modding-Group/OpenCreator/blob/main/docs/early-boot.md).

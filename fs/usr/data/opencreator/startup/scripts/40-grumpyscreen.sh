@@ -33,6 +33,7 @@ for v in /sys/class/vtconsole/vtcon*; do
     grep -q "frame buffer" "$v/name" 2>/dev/null && echo 0 > "$v/bind"
 done
 
+sh /usr/data/opencreator/firmware/bootlogo.sh done
 while true; do
     "$GRUMPY" >> /tmp/grumpyscreen.log 2>&1
     sleep 3

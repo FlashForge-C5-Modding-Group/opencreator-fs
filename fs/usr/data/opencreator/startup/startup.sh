@@ -29,11 +29,7 @@ if [ -L "$LOG_DIR" ]; then
 fi
 
 # MCU firmware the installer left for this power-on, before anything wakes the boards
-PENDING=/usr/data/opencreator/mcu-flash-pending/flash.sh
-if [ -f "$PENDING" ]; then
-    log_launcher "Flashing pending MCU firmware"
-    sh "$PENDING" > /tmp/mcu-flash-pending.log 2>&1 || true
-fi
+sh /usr/data/opencreator/startup/flash-pending.sh || true
 
 for script in $(ls "$TARGET_DIR"/*.sh 2>/dev/null | sort); do
     if [ -f "$script" ]; then

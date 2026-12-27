@@ -239,7 +239,10 @@ when they differ.
   files change. The boards that failed are staged in `/usr/data/opencreator/mcu-flash-pending/`
   with the stock `IAPCommand`/`ISPCommand`, and `startup.sh` flashes them at the next
   power-on, before the boards are woken, for up to 3 boots
-  (`/usr/data/logs/oc-mcu-flash-pending.log`). A pending flash the installer left is kept.
+  (`/usr/data/logs/oc-mcu-flash-pending.log`). A board that took it isn't flashed again at the
+  next of those boots. `startup/flash-pending.sh` runs the flash: a flasher that takes longer
+  than 60 s is stopped (a board takes 5 to 15 s), since everything else waits for it, and the
+  boot screen says that the firmware is being updated. A pending flash the installer left is kept.
 - `soc --once` flashes too, unless given `--no-mcu`.
 
 ## Tunneled printers (`oc-tunneled`)

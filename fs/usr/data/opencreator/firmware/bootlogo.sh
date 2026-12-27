@@ -1,49 +1,68 @@
 #!/bin/sh
-# Boot progress on the screen until the touchscreen UI starts, from driver.sh's
-# oc_boot. Draws bootlogo/stage-N.jpg (tools/gen-bootlogo.py) with the stock
-# cmd_jpeg_display as each stage is reached, and never goes back a stage.
+# The boot screen until the touchscreen's program starts, from driver.sh's
+# oc_boot. This decides what it says; bootscreen (tools/bootscreen) draws it.
+#   bootlogo.sh         follow the boot
+#   bootlogo.sh done    the touchscreen's program starts now: bootscreen says so,
+#                       and ends by itself once that program draws
 
-D=/usr/data/opencreator/firmware/bootlogo
+D=/usr/data/opencreator/firmware
 LOG=/tmp/opencreator.log
-[ -x /usr/bin/cmd_jpeg_display ] && [ -f "$D/stage-0.jpg" ] || exit 0
+FLASHING=/tmp/opencreator-flashing	# startup/flash-pending.sh
 
-# The UI owns the screen once it runs; tunneled mode hands the boot to
-# tunneled.sh, which brings no OpenCreator UI
+if [ "${1:-}" = done ]; then
+	pid=$(pidof bootscreen) && kill -USR1 $pid
+	exit 0
+fi
+
+[ -f "$D/bootscreen" ] || exit 0
+[ -x "$D/bootscreen" ] || chmod 755 "$D/bootscreen"
+
+# The UI owns the screen once it runs
 ui_running() {
-	pidof happyscreen grumpyscreen helix-screen c5video >/dev/null 2>&1 ||
-		grep -q 'Launching Tunneled Script' "$LOG" 2>/dev/null
+	pidof happyscreen grumpyscreen helix-screen c5video >/dev/null 2>&1
 }
 
 # Custom kernels show boot messages on the screen (framebuffer console); their
-# text and cursor would draw over the frames
+# text and cursor would draw over it
 for v in /sys/class/vtconsole/vtcon*; do
 	grep -q "frame buffer" "$v/name" 2>/dev/null && echo 0 > "$v/bind"
 done
 
-reached() {
-	case $1 in
-	1) grep -q ' /etc ' /proc/mounts ;;
-	2) [ -d /tmp/opencreator.boot ] ;;
-	3) grep -q 'Launching Startup Scripts' "$LOG" 2>/dev/null ;;
-	4) grep -q 'Launched: 4[012]-' "$LOG" 2>/dev/null ;;
-	esac
+# Where the bar starts, where it creeps to during the step, and the text
+step() {
+	if [ -e "$FLASHING" ]; then
+		echo "55 78 Updating board firmware, don't switch the printer off"
+	elif grep -q 'Launched: 4[012]-' "$LOG" 2>/dev/null; then
+		echo "85 98 Starting the touchscreen"
+	elif grep -qE 'Launching (Startup|Tunneled) Script' "$LOG" 2>/dev/null; then
+		echo "55 85 Starting services"
+	elif [ -d /tmp/opencreator.boot ]; then
+		echo "30 55 Starting OpenCreator"
+	elif grep -q ' /etc ' /proc/mounts; then
+		echo "15 30 Preparing the system"
+	else
+		echo "4 15 Starting up"
+	fi
 }
 
-shown=-1
-show() {
-	[ "$1" -gt "$shown" ] || return 0
-	ui_running && exit 0
-	cmd_jpeg_display "$D/stage-$1.jpg" && shown=$1
+follow() {
+	shown=
+	# 0.25 s polls. A printer without a touchscreen UI never takes over: enough
+	# after 3 minutes, not counting a flash
+	n=0
+	while [ $n -lt 720 ]; do
+		ui_running && return
+		now=$(step)
+		if [ "$now" != "$shown" ]; then
+			# fails once bootscreen has ended
+			echo "$now" || return
+			shown=$now
+		fi
+		sleep 0.25
+		[ -e "$FLASHING" ] || n=$((n + 1))
+	done
+	echo "100 100 OpenCreator is running"
+	sleep 1
 }
 
-show 0
-# 0.25 s polls, at most 3 minutes (a disabled screen never takes over)
-n=0
-while [ $n -lt 720 ]; do
-	ui_running && exit 0
-	s=4
-	while [ $s -gt "$shown" ] && ! reached $s; do s=$((s - 1)); done
-	show $s
-	sleep 0.25
-	n=$((n + 1))
-done
+follow | "$D/bootscreen"

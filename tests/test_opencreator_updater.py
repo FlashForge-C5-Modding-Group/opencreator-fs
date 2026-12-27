@@ -1004,14 +1004,24 @@ class TunneledSyncTest(unittest.TestCase):
         self.firmware("abc123def")
         self.run_logged()
         self.assertEqual(self.power_on("levelBoard.hex").count("levelBoard.hex"), 3)
-        # still queued, now for the one that's left
-        self.run_logged()
+        # still queued, now for the one that's left, and that was the first try
+        self.assertIn("still waiting", self.run_logged())
         self.assertEqual(self.queued(), ["levelBoard.hex"])
-        for _ in range(4):
+        for _ in range(3):
             self.power_on("levelBoard.hex")
         self.assertEqual(self.queued(), [])         # gave up after 3 boots
         self.assertIn("the last flash failed", self.run_logged())
         self.assertEqual(self.power_on(), ["levelBoard.hex"])
+        self.assertIn("already up to date", self.run_logged())
+
+    @unittest.skipUnless(os.name == "posix", "runs the power-on script")
+    def test_the_next_power_on_only_flashes_what_failed(self):
+        self.firmware("abc123def")
+        self.run_logged()
+        self.power_on("levelBoard.hex")
+        self.assertEqual(self.queued(), ["levelBoard.hex"])
+        self.assertEqual(self.power_on(), ["levelBoard.hex"])
+        self.assertFalse((self.oc / "mcu-flash-pending").exists())
         self.assertIn("already up to date", self.run_logged())
 
     @unittest.skipUnless(os.name == "posix", "runs the power-on script")

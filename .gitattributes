@@ -5,5 +5,8 @@ mcu-firmware/*.hex -text
 fs/usr/data/opencreator/startup/usb-modules/*.ko binary
 fs/usr/data/opencreator/startup/2d-engine/*.ko binary
 
+# The boot screen (tools/bootscreen)
+fs/usr/data/opencreator/firmware/bootscreen binary
+
 # The Japanese letters of HappyScreen, loaded as built
 fs/usr/data/happyscreen/languages/*.bin binary
