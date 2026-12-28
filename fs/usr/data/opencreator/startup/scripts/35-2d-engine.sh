@@ -15,14 +15,23 @@ say() { echo "$(date '+%F %T') $*" >> "$LOG"; }
 
 grep -q '^c5_2d ' /proc/modules && exit 0
 if [ -e /proc/config.gz ]; then
-    say "custom kernel $(uname -r): not loaded"
-    exit 0
+    # a custom kernel comes with its own build of the driver, and "off" for
+    # FlashForge's (needed before a kexec) isn't meant for it
+    MODULE=$DIR/c5_2d-$(uname -r).ko
+    STATE=/usr/data/opencreator/2d-engine-$(uname -r).state
+    if [ ! -f "$MODULE" ]; then
+        say "custom kernel $(uname -r): it has no $MODULE, not loaded"
+        exit 0
+    fi
+    sum=$(sha256sum "$MODULE" | cut -d ' ' -f 1)
+else
+    MODULE=$DIR/c5_2d.ko
+    if ! (cd "$DIR" && sha256sum -c -s SHA256SUMS); then
+        say "c5_2d.ko doesn't match SHA256SUMS: not loaded"
+        exit 0
+    fi
+    sum=$(cut -d ' ' -f 1 "$DIR/SHA256SUMS")
 fi
-if ! (cd "$DIR" && sha256sum -c -s SHA256SUMS); then
-    say "c5_2d.ko doesn't match SHA256SUMS: not loaded"
-    exit 0
-fi
-sum=$(cut -d ' ' -f 1 "$DIR/SHA256SUMS")
 case "$(cat "$STATE" 2>/dev/null)" in
     off) exit 0 ;;
     "$sum")
@@ -37,7 +46,7 @@ sync
     # without the watchdog this ends here, before anything is loaded
     exec 3> /dev/watchdog
     echo 1 >&3
-    insmod "$DIR/c5_2d.ko" 2>> "$LOG"
+    insmod "$MODULE" 2>> "$LOG"
     loaded=$?
     # V: closed on purpose, so it stops
     printf V >&3

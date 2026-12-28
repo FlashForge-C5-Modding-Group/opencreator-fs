@@ -9,7 +9,12 @@ driver changes nothing on the screen.
 `startup/2d-engine/c5_2d.ko` is built by
 [c5-2d-module](https://github.com/FlashForge-C5-Modding-Group/c5-2d-module) for
 FlashForge's kernel, which stays as it is. `insmod` refuses it on another
-kernel. On custom kernels (recognised by `/proc/config.gz`) nothing is loaded.
+kernel. Custom kernels (recognised by `/proc/config.gz`) need their own build of
+it, `startup/2d-engine/c5_2d-<uname -r>.ko`. Without that nothing is loaded.
+They have their own state file too, `2d-engine-<uname -r>.state`.
+
+Before a kexec into another kernel the driver has to be off (`never load it`
+below, then a restart): the engine never stops reading the driver's memory.
 
 ## When loading it goes wrong
 
