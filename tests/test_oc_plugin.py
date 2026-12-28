@@ -155,7 +155,7 @@ class PluginTest(unittest.TestCase):
         link = self.tmp / "config" / "plugins" / "g28_tenz.cfg"
         self.assertTrue(link.is_symlink())
         self.assertEqual(link.resolve(), (self.tmp / "plugins" / "g28_tenz" / "g28_tenz.cfg").resolve())
-        _, plugins = self.menu()
+        plugins = json.loads((self.tmp / "plugins" / ".menu.json").read_text())["plugins"]
         self.assertEqual([(p["id"], p["label"]) for p in plugins], [("g28_tenz", "g28_tenz zmod")])
         self.assertIn("ZMOD plugin: its Klipper config only", plugins[0]["lines"])
         self.run_cli("disable", "g28_tenz", "--no-restart")
@@ -180,66 +180,92 @@ class PluginTest(unittest.TestCase):
     # ---- OC_PLUGINS dialog
 
     def menu(self):
-        """The generated config as Klipper reads it: its parser, its literal_eval."""
-        import ast
+        """The generated config as Klipper reads it, and what a command of its module puts on the screen."""
         import configparser
         path = self.tmp / "config" / "plugins" / oc.MENU
         cfg = configparser.RawConfigParser(strict=False, inline_comment_prefixes=(";", "#"))
         cfg.read_string(path.read_text())
-        return cfg, ast.literal_eval(cfg.get("gcode_macro OC_PLUGINS", "variable_plugins"))
+        link = self.tmp / "klipper" / "klippy" / "plugins" / "oc_plugin_menu.py"
+        spec = importlib.util.spec_from_file_location("oc_plugin_menu", link)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        commands, shown = {}, []
+        gcode = mock.Mock(error=RuntimeError, register_command=commands.__setitem__, respond_raw=shown.append)
+        config = mock.Mock()
+        config.get = lambda key: cfg.get("oc_plugin_menu", key)
+        config.get_printer.return_value.lookup_object.return_value = gcode
+        module.load_config(config)
 
-    def render(self, cfg, section, plugins, **params):
-        import jinja2
-        import textwrap
-        env = jinja2.Environment("{%", "%}", "{", "}")
-        tpl = env.from_string(textwrap.dedent(cfg.get(section, "gcode")))
-        out = tpl.render(plugins=plugins, params=params,
-                         printer={"gcode_macro OC_PLUGINS": {"plugins": plugins}},
-                         action_raise_error=lambda msg: (_ for _ in ()).throw(RuntimeError(msg)))
-        return [l.strip() for l in out.splitlines() if l.strip()]
+        def run(command, **params):
+            macro = "gcode_macro " + command
+            if cfg.has_section(macro):
+                command = cfg.get(macro, "gcode").strip()
+            del shown[:]
+            commands[command](mock.Mock(error=RuntimeError, get=lambda k, d=None: params.get(k, d)))
+            return list(shown)
+        return run
 
-    def test_menu_lists_plugins_and_survives_klippers_parser(self):
+    def test_menu_lists_plugins(self):
         manifest = json.loads((self.src / oc.MANIFEST).read_text())
         manifest["description"] = 'Says "hi" #1; a|b'
         manifest["author"] = "Someone"
         (self.src / oc.MANIFEST).write_text(json.dumps(manifest))
         self.run_cli("install", str(self.src), "--no-restart")
-        cfg, plugins = self.menu()
-        self.assertEqual([p["id"] for p in plugins], ["hello"])
-        hello = plugins[0]
-        self.assertEqual((hello["label"], hello["color"]), ("Hello 1.0.0", "primary"))
-        self.assertIn("Says 'hi' #1; a/b", hello["lines"])
-        self.assertIn("By Someone", hello["lines"])
-        self.assertIn("Adds: Klipper module oc_hello; Klipper config; Moonraker component oc_hello; "
-                      "Moonraker config", hello["lines"])
-        lines = self.render(cfg, "gcode_macro OC_PLUGINS", plugins)
-        self.assertIn('RESPOND TYPE=command MSG="action:prompt_begin Plugins (1)"', lines)
-        self.assertIn('RESPOND TYPE=command MSG="action:prompt_button Hello 1.0.0|OC_PLUGIN_INFO ID=hello|primary"',
-                      lines)
-        info = self.render(cfg, "gcode_macro OC_PLUGIN_INFO", plugins, ID="hello")
-        self.assertIn('RESPOND TYPE=command MSG="action:prompt_begin Hello"', info)
-        self.assertIn('RESPOND TYPE=command MSG="action:prompt_text Says \'hi\' #1; a/b"', info)
-        self.assertIn('RESPOND TYPE=command MSG="action:prompt_footer_button Back|OC_PLUGINS"', info)
+        run = self.menu()
+        lines = run("OC_PLUGINS")
+        self.assertEqual((lines[0], lines[1], lines[-1]),
+                         ("// action:prompt_end", "// action:prompt_begin Plugins (1)", "// action:prompt_show"))
+        self.assertIn("// action:prompt_button Hello 1.0.0|OC_PLUGIN_INFO ID=hello|primary", lines)
+        info = run("OC_PLUGIN_INFO", ID="HELLO")
+        self.assertIn("// action:prompt_begin Hello", info)
+        self.assertIn("// action:prompt_text Says 'hi' #1; a/b", info)
+        self.assertIn("// action:prompt_text By Someone", info)
+        self.assertIn("// action:prompt_text Adds: Klipper module oc_hello; Klipper config; Moonraker component "
+                      "oc_hello; Moonraker config", info)
+        self.assertIn("// action:prompt_footer_button Back|OC_PLUGINS", info)
         with self.assertRaises(RuntimeError):
-            self.render(cfg, "gcode_macro OC_PLUGIN_INFO", plugins, ID="nope")
+            run("OC_PLUGIN_INFO", ID="nope")
+        self.assertEqual(run("_OC_PLUGINS_CLOSE"), ["// action:prompt_end"])
 
     def test_menu_shows_disabled_broken_and_none(self):
         self.run_cli("sync")
-        cfg, plugins = self.menu()
-        self.assertEqual(plugins, [])
-        self.assertTrue(any("No plugins are installed" in l
-                            for l in self.render(cfg, "gcode_macro OC_PLUGINS", plugins)))
+        self.assertTrue(any("No plugins are installed" in l for l in self.menu()("OC_PLUGINS")))
         self.run_cli("install", str(self.src), "--no-restart")
         self.run_cli("disable", "hello", "--no-restart")
         write(self.tmp / "plugins" / "junk" / oc.MANIFEST, "{not json")
         self.run_cli("sync")
-        cfg, plugins = self.menu()
-        by_id = {p["id"]: p for p in plugins}
-        self.assertEqual((by_id["hello"]["label"], by_id["hello"]["color"]), ("Hello 1.0.0 (disabled)", "secondary"))
-        self.assertIn("oc-plugin enable hello", by_id["hello"]["lines"][-1])
-        self.assertEqual((by_id["junk"]["label"], by_id["junk"]["color"]), ("junk (broken)", "error"))
+        run = self.menu()
+        lines = run("OC_PLUGINS")
+        self.assertIn("// action:prompt_button Hello 1.0.0 (disabled)|OC_PLUGIN_INFO ID=hello|secondary", lines)
+        self.assertIn("// action:prompt_button junk (broken)|OC_PLUGIN_INFO ID=junk|error", lines)
+        self.assertTrue(any("oc-plugin enable hello" in l for l in run("OC_PLUGIN_INFO", ID="hello")))
         # a regular file, so pruning plugin links leaves it alone
         self.assertFalse((self.tmp / "config" / "plugins" / oc.MENU).is_symlink())
+
+    def test_market_follows_the_catalog_without_a_restart_and_stays_out_of_the_config(self):
+        self.run_cli("sync")
+        run = self.menu()
+        entries = [{"id": "late", "name": "Late", "url": "https://example.com/late", "description": "Added later"}]
+        resp = mock.MagicMock()
+        resp.__enter__.return_value.read.return_value = json.dumps({"plugins": entries}).encode()
+        with mock.patch.dict(os.environ, {"OC_PLUGIN_CATALOG": "https://example.invalid/catalog.json"}), \
+                mock.patch.object(oc.urllib.request, "urlopen", return_value=resp), mock.patch("sys.stdout"):
+            self.run_cli("search")
+        self.assertIn("// action:prompt_begin Plugin marketplace (1)", run("OC_PLUGIN_MARKET"))
+        self.assertIn("// action:prompt_text Added later", run("OC_PLUGIN_MARKET_INFO", ID="late"))
+        self.assertNotIn("Late", (self.tmp / "config" / "plugins" / oc.MENU).read_text())
+
+    def test_no_menu_config_without_its_module(self):
+        """Klipper refuses to start on a section it has no module for."""
+        path = self.tmp / "config" / "plugins" / oc.MENU
+        with mock.patch.object(oc, "MENU_MODULE", str(self.tmp / "oc_plugin_menu.py")):
+            self.run_cli("sync")
+            self.assertNotIn("[", path.read_text())
+        link = self.tmp / "klipper" / "klippy" / "plugins" / "oc_plugin_menu.py"
+        link.symlink_to(self.tmp / "moved" / "oc_plugin_menu.py")          # one that leads nowhere
+        self.run_cli("sync")
+        self.assertIn("[oc_plugin_menu]", path.read_text())
+        self.assertTrue(link.is_file())
 
     # ---- compatibility
 
