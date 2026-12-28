@@ -1285,6 +1285,8 @@ def cmd_install(p, a):
     print("Installed %s %s" % (m["name"], m["version"]))
     if m.get("happyscreen") and not os.path.isdir(p.screen):
         print("note: it has a part for HappyScreen, which isn't in %s" % p.screen)
+    elif m.get("happyscreen"):
+        print("Turn it on on the touchscreen: Settings, HappyPlugins")
     scripts = [s for s in ("install.sh", "uninstall.sh", "update.sh") if os.path.isfile(os.path.join(dest, s))]
     if m.get("zmod") and scripts:
         print("note: ZMOD plugin; its %s were not run (they expect ZMOD)" % ", ".join(scripts))
