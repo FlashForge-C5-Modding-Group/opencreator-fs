@@ -35,7 +35,7 @@ class PluginTest(unittest.TestCase):
         write(t / "config" / "moonraker.conf", "[server]\n")
         env = {"OC_PLUGINS_DIR": str(t / "plugins"), "OC_KLIPPER_DIR": str(t / "klipper"),
                "OC_CONFIG_DIR": str(t / "config"), "OC_MOONRAKER_DIR": str(t / "moonraker"),
-               "OC_MOONRAKER_URL": "http://127.0.0.1:1"}
+               "OC_MOONRAKER_URL": "http://127.0.0.1:1", "OC_HAPPYSCREEN_DIR": str(t / "happyscreen")}
         patcher = mock.patch.dict(os.environ, env)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -86,6 +86,54 @@ class PluginTest(unittest.TestCase):
         self.assertFalse((t / "config" / "plugins" / "moonraker" / "hello.conf").exists())
         # Moonraker's include must still match a file
         self.assertTrue((t / "config" / "plugins" / "moonraker" / oc.KEEP).is_file())
+
+    def screen_plugin(self, **more):
+        src = self.tmp / "tile"
+        write(src / "happy" / "plugin.json", "{}")
+        write(src / oc.MANIFEST, json.dumps(
+            dict({"id": "tile", "name": "Tile", "version": "1.0.0", "happyscreen": "happy"}, **more)))
+        return str(src)
+
+    def test_happyscreen_plugin_is_linked_and_unlinked(self):
+        src = self.screen_plugin()
+        (self.tmp / "happyscreen").mkdir()
+        mine = self.tmp / "happyscreen" / "plugins" / "mine"
+        write(mine / "plugin.json", "{}")  # put there by hand
+        for tunneled in ("", "1"):  # the touchscreen is on the printer either way
+            with self.subTest(tunneled=tunneled), mock.patch.dict(os.environ, {"OC_TUNNELED": tunneled}):
+                link = self.tmp / "happyscreen" / "plugins" / "tile"
+                self.assertEqual(self.run_cli("install", src, "--no-restart"), 0)
+                self.assertEqual(link.resolve(), (self.tmp / "plugins" / "tile" / "happy").resolve())
+                self.assertEqual(oc.services_for(oc.load_manifest(src)), set())  # nothing to restart
+                self.run_cli("disable", "tile", "--no-restart")
+                self.assertFalse(os.path.lexists(link))
+                self.run_cli("enable", "tile", "--no-restart")
+                self.assertTrue(link.is_symlink())
+                self.run_cli("remove", "tile", "--no-restart")
+                self.assertFalse(os.path.lexists(link))
+                self.assertTrue((mine / "plugin.json").is_file())
+
+    def test_happyscreen_plugin_waits_for_happyscreen(self):
+        self.assertEqual(self.run_cli("install", self.screen_plugin(), "--no-restart"), 0)
+        self.assertFalse((self.tmp / "happyscreen").exists())
+        (self.tmp / "happyscreen").mkdir()
+        self.run_cli("sync", "--only", "moonraker")
+        self.assertFalse((self.tmp / "happyscreen" / "plugins").exists())
+        self.run_cli("sync", "--only", "klipper")
+        self.assertTrue((self.tmp / "happyscreen" / "plugins" / "tile").is_symlink())
+
+    def test_happyscreen_plugin_never_replaces_one_put_there_by_hand(self):
+        own = self.tmp / "happyscreen" / "plugins" / "tile"
+        write(own / "plugin.json", "mine")
+        self.assertEqual(self.run_cli("install", self.screen_plugin(), "--no-restart"), 1)
+        self.assertEqual((own / "plugin.json").read_text(), "mine")
+        self.assertFalse((self.tmp / "plugins" / "tile").exists())
+
+    def test_refuses_a_bad_happyscreen_folder(self):
+        for bad in ("nowhere", "..", "/tmp", 5):
+            src = self.screen_plugin(happyscreen=bad)
+            with self.subTest(bad=bad), self.assertRaisesRegex(oc.PluginError, "happyscreen"):
+                oc.load_manifest(src)
 
     def test_refuses_name_of_builtin_module(self):
         other = self.tmp / "clash"
