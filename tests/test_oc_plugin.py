@@ -427,6 +427,62 @@ class PluginTest(unittest.TestCase):
         self.assertNotEqual(self.run_cli("update", "hello", "--no-restart"), 0)
         self.assertEqual((installed / oc.MANIFEST).read_text(), edited)
 
+    # ---- plugins whose repository moved
+
+    def installed_from(self, origin):
+        g = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+        subprocess.run(["git", "init", "-q", "-b", "main", str(self.src)], check=True)
+        subprocess.run(g + ["-C", str(self.src), "add", "-A"], check=True)
+        subprocess.run(g + ["-C", str(self.src), "commit", "-qm", "1"], check=True)
+        self.assertEqual(self.run_cli("install", "file://" + str(self.src), "--no-restart"), 0)
+        self.root = str(self.tmp / "plugins" / "hello")
+        oc.git("remote", "set-url", "origin", origin, cwd=self.root)
+
+    def github(self, *answers):
+        """Each answer: the address GitHub ends up at, or what goes wrong."""
+        opened = []
+        for a in answers:
+            r = mock.MagicMock()
+            r.__enter__.return_value.geturl.return_value = a
+            opened.append(a if isinstance(a, Exception) else r)
+        return mock.patch.object(oc.urllib.request, "urlopen", side_effect=opened)
+
+    def origin(self):
+        return oc.git("remote", "get-url", "origin", cwd=self.root)
+
+    def test_boot_follows_a_renamed_repository(self):
+        self.installed_from("https://github.com/some-group/old-name.git")
+        down = oc.urllib.error.URLError("no network yet")
+        with self.github(down, down, "https://github.com/some-group/new-name"), mock.patch.object(oc.time, "sleep"):
+            oc.follow_moves(oc.Paths())
+        self.assertEqual(self.origin(), "https://github.com/some-group/new-name.git")
+        self.assertEqual(self.run_cli("sync", "--only", "moonraker"), 0)
+        conf = (self.tmp / "config" / "plugins" / "moonraker" / "hello.conf").read_text()
+        self.assertIn("origin: https://github.com/some-group/new-name.git\n", conf)
+
+    def test_update_follows_a_renamed_repository(self):
+        self.installed_from("https://github.com/some-group/old-name")
+        with self.github("https://github.com/some-group/new-name"), mock.patch.object(oc, "pull"):
+            self.assertEqual(self.run_cli("update", "hello", "--no-restart"), 0)
+        self.assertEqual(self.origin(), "https://github.com/some-group/new-name")
+
+    def test_origin_stays_when_the_repository_did_not_move(self):
+        old = "https://github.com/some-group/old-name.git"
+        self.installed_from(old)
+        gone = oc.urllib.error.HTTPError(old, 404, "Not Found", {}, None)
+        for answer in (old[:-4], "https://github.com/Some-Group/Old-Name", gone,
+                       "https://github.com/login?return_to=x", "https://example.com/some-group/new-name"):
+            with self.github(answer), mock.patch.object(oc.time, "sleep", side_effect=AssertionError("retried")):
+                oc.follow_moves(oc.Paths())
+            self.assertEqual(self.origin(), old, answer)
+
+    def test_gives_up_quietly_without_a_network(self):
+        old = "https://github.com/some-group/old-name.git"
+        self.installed_from(old)
+        with self.github(*[OSError("down")] * 3), mock.patch.object(oc.time, "sleep"):
+            oc.follow_moves(oc.Paths(), tries=3)
+        self.assertEqual(self.origin(), old)
+
     # ---- catalog
 
     def write_catalog(self, entries):
