@@ -10,3 +10,8 @@ fs/usr/data/opencreator/firmware/bootscreen binary
 
 # The Japanese letters of HappyScreen, loaded as built
 fs/usr/data/happyscreen/languages/*.bin binary
+
+# The camera firmware and its tables (tools/camera)
+tools/camera/*.bin binary
+tools/camera/*.sh text eol=lf
+tools/camera/*.py text eol=lf
