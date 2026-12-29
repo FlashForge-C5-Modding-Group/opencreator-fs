@@ -67,7 +67,12 @@ while true; do
         log_launcher "Klippy is starting..."
         STARTED=$(uptime_s)
 
-        $NICE "$KPY" "$OC/klipper/klippy/klippy.py" "$OC/config/printer.cfg" -l "$OC/logs/printer.log" -a /tmp/uds
+        # Out of memory, the kernel ends the largest program, which is Klippy:
+        # anything else goes first.
+        (
+            echo -900 > /proc/self/oom_score_adj
+            exec $NICE "$KPY" "$OC/klipper/klippy/klippy.py" "$OC/config/printer.cfg" -l "$OC/logs/printer.log" -a /tmp/uds
+        )
 
         log_launcher "Klippy exited; see $OC/logs/printer.log. Restarting in 3 s."
         log_launcher "ERR CODE 0 - Klippy"
