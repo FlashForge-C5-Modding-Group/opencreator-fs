@@ -27,14 +27,14 @@ def strip_comments(output):
 
 
 def add_ace(printer, lanes, unit="ACE_1", connected=True, afc_error=False,
-            lane_loaded=None, saved=None):
+            lane_loaded=None, saved=None, kind="AFC_ACE2"):
     """Model an ACE unit with the lanes {name: {extruder, prep, ...}}.
 
     saved=None models a printer without [save_variables] (AFC_AUTOLOAD on by
     default), "absent" one whose file has no c5_afc_autoload key yet.
     """
     printer["AFC"] = {"lanes": list(lanes), "error_state": afc_error}
-    printer["AFC_ACE2 " + unit] = {"ace_connected": connected}
+    printer[kind + " " + unit] = {"ace_connected": connected}
     for name, spec in lanes.items():
         lane = {"unit": unit, "prep": False, "tool_loaded": False,
                 "loaded_to_hub": False}
@@ -212,6 +212,12 @@ class PrintStartAceLoadDecisionTests(unittest.TestCase):
         self.assertNotIn("CANCEL_PRINT", output)
         self.assertEqual(messages, [])
         self.assertIn('AUTOLOAD="1:lane2"', output)
+
+    def test_every_kind_of_ace_unit_is_found(self):
+        for kind in ("AFC_ACE", "AFC_ACE2", "AFC_ACE2K"):
+            with self.subTest(kind=kind):
+                output, _ = render_start(1, "1", ace=dict(STAGED, kind=kind))
+                self.assertIn('AUTOLOAD="1:lane2"', output)
 
     def test_every_autoloaded_head_is_passed_on_in_order(self):
         ace = {"lanes": {"lane4": {"extruder": "extruder3", "prep": True},
