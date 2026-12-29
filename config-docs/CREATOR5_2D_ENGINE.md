@@ -3,8 +3,9 @@
 The X2600 has a 2D engine (Vivante GC200) that FlashForge's firmware leaves
 unused. LoopScript's `35-2d-engine.sh` loads a driver for it at boot, on normal
 and tunneled printers. Programs then find it at `/dev/c5_2d`, and can hand it
-fills, copies, quarter turns, see-through pictures and masks. On its own the
-driver changes nothing on the screen.
+fills, copies, quarter turns, see-through pictures, masks, pictures to make
+larger or smaller, and video (YUYV). On its own the driver changes nothing on
+the screen.
 
 `startup/2d-engine/c5_2d.ko` is built by
 [c5-2d-module](https://github.com/FlashForge-C5-Modding-Group/c5-2d-module) for
