@@ -12,6 +12,8 @@ chmod 755 /usr/data/opencreator/tunneled/oc-tunneled 2>/dev/null
 # MCU firmware the installer or oc-tunneled left for this power-on, before the tunnel wakes the boards
 sh /usr/data/opencreator/startup/flash-pending.sh
 
+# Don't let the kernel hold 64 MB of RAM back
+sh "$SCRIPTS/00-memory.sh"
 sh "$SCRIPTS/05-entfix.sh"
 sh "$SCRIPTS/06-sftp.sh"
 # USB Ethernet (and usb-serial where the kernel lacks it, before c5_socat looks for it)
