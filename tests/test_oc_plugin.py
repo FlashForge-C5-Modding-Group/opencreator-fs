@@ -5,8 +5,10 @@ import os
 import pathlib
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -204,7 +206,7 @@ class PluginTest(unittest.TestCase):
         self.assertTrue(link.is_symlink())
         self.assertEqual(link.resolve(), (self.tmp / "plugins" / "g28_tenz" / "g28_tenz.cfg").resolve())
         plugins = json.loads((self.tmp / "plugins" / ".menu.json").read_text())["plugins"]
-        self.assertEqual([(p["id"], p["label"]) for p in plugins], [("g28_tenz", "g28_tenz zmod")])
+        self.assertEqual([(p["id"], p["label"]) for p in plugins], [("g28_tenz", "g28_tenz zmod (unofficial)")])
         self.assertIn("ZMOD plugin: its Klipper config only", plugins[0]["lines"])
         self.run_cli("disable", "g28_tenz", "--no-restart")
         self.assertFalse(os.path.lexists(link))
@@ -237,12 +239,31 @@ class PluginTest(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("oc_plugin_menu", link)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        commands, shown = {}, []
-        gcode = mock.Mock(error=RuntimeError, register_command=commands.__setitem__, respond_raw=shown.append)
+        commands, shown, timers = {}, [], []
+        gcode = mock.Mock(error=RuntimeError, register_command=commands.__setitem__, respond_raw=shown.append,
+                          respond_info=shown.append)
+        self.print_state = "standby"
+        stats = mock.Mock(get_status=lambda now: {"state": self.print_state})
+        reactor = mock.Mock(NEVER=9e9, NOW=0., monotonic=lambda: 0.,
+                            register_timer=lambda look, when: timers.append(look))
         config = mock.Mock()
         config.get = lambda key: cfg.get("oc_plugin_menu", key)
-        config.get_printer.return_value.lookup_object.return_value = gcode
+        config.get_printer.return_value = mock.Mock(
+            get_reactor=lambda: reactor, lookup_object=lambda name, *d: {"gcode": gcode, "print_stats": stats}[name])
+        # this checkout's oc-plugin, with the Python of the tests
+        script = self.tmp / "oc-plugin"
+        script.write_text('exec "%s" "%s" "$@"\n' % (sys.executable, MODULE))
+        module.OC_PLUGIN = str(script)
         module.load_config(config)
+
+        def finish():
+            """What the job said and the dialog at its end."""
+            del shown[:]
+            look, end = timers.pop(), time.time() + 30
+            while look(0.) != reactor.NEVER:
+                self.assertLess(time.time(), end, shown)
+                time.sleep(.05)
+            return list(shown)
 
         def run(command, **params):
             macro = "gcode_macro " + command
@@ -251,6 +272,7 @@ class PluginTest(unittest.TestCase):
             del shown[:]
             commands[command](mock.Mock(error=RuntimeError, get=lambda k, d=None: params.get(k, d)))
             return list(shown)
+        run.finish = finish
         return run
 
     def test_menu_lists_plugins(self):
@@ -263,7 +285,7 @@ class PluginTest(unittest.TestCase):
         lines = run("OC_PLUGINS")
         self.assertEqual((lines[0], lines[1], lines[-1]),
                          ("// action:prompt_end", "// action:prompt_begin Plugins (1)", "// action:prompt_show"))
-        self.assertIn("// action:prompt_button Hello 1.0.0|OC_PLUGIN_INFO ID=hello|primary", lines)
+        self.assertIn("// action:prompt_button Hello 1.0.0 (unofficial)|OC_PLUGIN_INFO ID=hello|warning", lines)
         info = run("OC_PLUGIN_INFO", ID="HELLO")
         self.assertIn("// action:prompt_begin Hello", info)
         self.assertIn("// action:prompt_text Says 'hi' #1; a/b", info)
@@ -284,9 +306,10 @@ class PluginTest(unittest.TestCase):
         self.run_cli("sync")
         run = self.menu()
         lines = run("OC_PLUGINS")
-        self.assertIn("// action:prompt_button Hello 1.0.0 (disabled)|OC_PLUGIN_INFO ID=hello|secondary", lines)
+        self.assertIn("// action:prompt_button Hello 1.0.0 (unofficial) (disabled)|OC_PLUGIN_INFO ID=hello", lines)
         self.assertIn("// action:prompt_button junk (broken)|OC_PLUGIN_INFO ID=junk|error", lines)
-        self.assertTrue(any("oc-plugin enable hello" in l for l in run("OC_PLUGIN_INFO", ID="hello")))
+        self.assertIn("// action:prompt_button Turn on|OC_PLUGIN_ENABLE ID=hello|primary", run("OC_PLUGIN_INFO", ID="hello"))
+        self.assertIn("// action:prompt_button Remove|_OC_PLUGIN_REMOVE ID=junk|error", run("OC_PLUGIN_INFO", ID="junk"))
         # a regular file, so pruning plugin links leaves it alone
         self.assertFalse((self.tmp / "config" / "plugins" / oc.MENU).is_symlink())
 
@@ -299,9 +322,104 @@ class PluginTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"OC_PLUGIN_CATALOG": "https://example.invalid/catalog.json"}), \
                 mock.patch.object(oc.urllib.request, "urlopen", return_value=resp), mock.patch("sys.stdout"):
             self.run_cli("search")
-        self.assertIn("// action:prompt_begin Plugin marketplace (1)", run("OC_PLUGIN_MARKET"))
+        self.assertIn("// action:prompt_begin Unofficial plugins (1)", run("OC_PLUGIN_UNOFFICIAL"))
         self.assertIn("// action:prompt_text Added later", run("OC_PLUGIN_MARKET_INFO", ID="late"))
         self.assertNotIn("Late", (self.tmp / "config" / "plugins" / oc.MENU).read_text())
+
+    def test_install_and_remove_from_the_dialogs(self):
+        with self.write_catalog([{"id": "hello", "name": "Hello", "url": str(self.src)}]):
+            write(pathlib.Path(oc.Paths().catalog_cache), (self.tmp / "catalog.json").read_text())
+            self.run_cli("sync")
+            run = self.menu()
+            install = "_OC_PLUGIN_INSTALL ID=hello CONFIRM=1"
+            # nobody checked an unofficial one: the macro alone only asks
+            asked = run("_OC_PLUGIN_INSTALL", ID="hello")
+            self.assertIn("// action:prompt_button Install|%s|warning" % install, asked)
+            self.assertTrue(any("Unofficial" in line for line in asked), asked)
+            self.assertFalse((self.tmp / "plugins" / "hello").exists())
+            with self.assertRaisesRegex(RuntimeError, "No plugin with ID newer in the catalog"):
+                run("_OC_PLUGIN_INSTALL", ID="newer", CONFIRM="1")
+
+            self.assertIn("// action:prompt_begin Installing Hello", run("_OC_PLUGIN_INSTALL", ID="HELLO", CONFIRM="1"))
+            with self.assertRaisesRegex(RuntimeError, "still busy with installing Hello"):
+                run("_OC_PLUGIN_UPDATE")
+            said = run.finish()
+            self.assertIn("// action:prompt_begin Installing Hello: done", said)
+            self.assertIn("// action:prompt_text Installed Hello 1.0.0", said)
+            self.assertTrue(any("Moonraker and Klipper have to restart" in line for line in said), said)
+            self.assertIn("// action:prompt_button Restart now|OC_PLUGIN_RESTART|primary", said)
+            self.assertTrue((self.tmp / "klipper" / "klippy" / "plugins" / "oc_hello.py").is_symlink())
+            self.assertIn("// action:prompt_button Restart to finish|OC_PLUGIN_RESTART|warning", run("OC_PLUGINS"))
+
+            run("_OC_PLUGIN_INSTALL", ID="hello", CONFIRM="1")          # what went wrong is on the screen too
+            said = run.finish()
+            self.assertIn("// action:prompt_begin Installing Hello: it didn't work", said)
+            self.assertTrue(any("prompt_text error: hello is already installed" in line for line in said), said)
+
+            self.assertIn("// action:prompt_begin Remove Hello?", run("_OC_PLUGIN_REMOVE", ID="hello"))
+            self.assertTrue((self.tmp / "plugins" / "hello").exists())
+            run("_OC_PLUGIN_REMOVE", ID="hello", CONFIRM="1")
+            self.assertIn("// action:prompt_text Removed hello", run.finish())
+            self.assertFalse((self.tmp / "plugins" / "hello").exists())
+
+    def test_dialogs_refuse_during_a_print_and_anything_but_an_id(self):
+        self.run_cli("install", str(self.src), "--no-restart")
+        run = self.menu()
+        for state in ("printing", "paused"):
+            self.print_state = state
+            for command in ("_OC_PLUGIN_INSTALL", "_OC_PLUGIN_UPDATE", "_OC_PLUGIN_REMOVE", "OC_PLUGIN_DISABLE"):
+                with self.assertRaisesRegex(RuntimeError, "Not while printing"):
+                    run(command, ID="hello", CONFIRM="1")
+        self.print_state = "standby"
+        for wrong in ("https://evil.example/x.git", "--force", "../src", str(self.src), "a b"):
+            with self.assertRaisesRegex(RuntimeError, "ID is a plugin's name"):
+                run("_OC_PLUGIN_INSTALL", ID=wrong, CONFIRM="1")
+        self.assertIn("// action:prompt_begin Plugins (1)", run("_OC_PLUGIN_REMOVE"))       # no ID: choose one
+
+    def test_one_job_at_a_time_and_it_leaves_the_restart_to_the_button(self):
+        with mock.patch.object(oc, "_api") as api:
+            self.assertEqual(self.run_cli("--job", "install", str(self.src)), 0)
+        api.assert_not_called()
+        self.assertEqual(json.loads((self.tmp / "plugins" / ".job.json").read_text()), {"restart": ["klipper", "moonraker"]})
+        lock = oc.start_job(oc.Paths())
+        with mock.patch("sys.stderr") as err:
+            self.assertEqual(self.run_cli("--job", "remove", "hello"), 1)
+        self.assertIn("another plugin is still", "".join(c.args[0] for c in err.write.call_args_list))
+        lock.close()
+        answers = {"print_stats": {"state": "standby"}}
+        with mock.patch.object(oc, "_api", return_value={"result": {"status": answers}}) as api, \
+                mock.patch.object(oc.time, "sleep"):
+            self.assertEqual(self.run_cli("--job", "restart-services", "klipper", "moonraker"), 0)
+        posts = [c.args[1] for c in api.call_args_list if "restart" in c.args[1]]
+        self.assertEqual([p.rsplit("=")[-1] for p in posts], ["moonraker", "klipper"])
+
+    def test_unofficial_plugins_have_a_screen_of_their_own(self):
+        entries = [{"id": "ours", "name": "Ours", "official": True, "url": "https://github.com/FlashForge-C5-Modding-Group/ours"},
+                   {"id": "theirs", "name": "Theirs", "official": False, "url": "https://example.com/theirs"}]
+        write(pathlib.Path(oc.Paths().catalog_cache), json.dumps({"plugins": entries}))
+        self.run_cli("sync")
+        run = self.menu()
+        first, second = "\n".join(run("OC_PLUGIN_MARKET")), "\n".join(run("OC_PLUGIN_UNOFFICIAL"))
+        self.assertIn("begin Official plugins (1)", first)
+        self.assertIn("Ours|", first)
+        self.assertNotIn("Theirs", first)
+        self.assertIn("footer_button Unofficial|OC_PLUGIN_UNOFFICIAL", first)
+        self.assertIn("Theirs|", second)
+        self.assertNotIn("Ours|", second)
+        self.assertIn("They can be dangerous", second)
+        self.assertIn("// action:prompt_footer_button Back|OC_PLUGIN_UNOFFICIAL", run("OC_PLUGIN_MARKET_INFO", ID="theirs"))
+
+        # installed: official only with the address of the official one
+        manifest = json.loads((self.src / oc.MANIFEST).read_text())
+        manifest["id"] = "ours"
+        (self.src / oc.MANIFEST).write_text(json.dumps(manifest))
+        self.run_cli("install", str(self.src), "--no-restart")
+        for origin, says in (("https://github.com/flashforge-c5-modding-group/ours.git", "Official"),
+                             ("https://github.com/someone/ours.git", "Unofficial")):
+            with mock.patch.object(oc, "git_info", return_value={"origin": origin, "branch": "main", "commit": "abc"}):
+                plugin = oc.plugin_summaries(oc.Paths())[0]
+            self.assertTrue(plugin["lines"][0].startswith(says + " plugin"), plugin)
+            self.assertEqual("(unofficial)" in plugin["label"], says == "Unofficial")
 
     def test_no_menu_config_without_its_module(self):
         """Klipper refuses to start on a section it has no module for."""
