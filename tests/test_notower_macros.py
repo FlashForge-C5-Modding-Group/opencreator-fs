@@ -35,6 +35,7 @@ class NotowerArmingTests(unittest.TestCase):
         self.assertEqual(arm, [
             NOTOWER + "VARIABLE=grams VALUE=1.5",
             NOTOWER + "VARIABLE=temps VALUE=[220.0,220.0,240.0,220.0]",
+            NOTOWER + "VARIABLE=first_temps VALUE=[220.0,220.0,240.0,220.0]",
             NOTOWER + "VARIABLE=densities VALUE=[0.0,0.0,1.27,0.0]",
             NOTOWER + "VARIABLE=retracts VALUE=[0.0,0.0,0.0,0.0]",
             NOTOWER + "VARIABLE=flows VALUE=[0.0,0.0,0.0,0.0]",
@@ -52,6 +53,12 @@ class NotowerArmingTests(unittest.TestCase):
                      "HOTEND": "220", "HOTEND2": "240", "POOP": "1.5",
                      "PRINT_TEMP0": "210", "PRINT_TEMP2": "235"})
         self.assertIn(NOTOWER + "VARIABLE=temps VALUE=[210.0,220.0,235.0,220.0]", out)
+
+    def test_first_layer_temperatures_are_stored_per_tool(self):
+        out = start({"TOOL": "0", "TOOLS": "0", "USED_TOOLS": "0,2",
+                     "HOTEND": "220", "HOTEND2": "240", "POOP": "1.5",
+                     "PRINT_TEMP0": "210", "PRINT_TEMP2": "235"})
+        self.assertIn(NOTOWER + "VARIABLE=first_temps VALUE=[220.0,220.0,240.0,220.0]", out)
 
     def test_slicer_toolchange_retracts_are_stored_per_tool(self):
         out = start({"TOOL": "0", "TOOLS": "0", "USED_TOOLS": "0,2",
@@ -121,7 +128,7 @@ class NotowerPurgeTests(unittest.TestCase):
         self.assertEqual(out[:3], [
             "C5_MOVE_TO_PURGE_BUCKET SPEED=300 ACCEL=20000",
             "SET_HEATER_TEMPERATURE HEATER=extruder1 TARGET=230.0",
-            "TEMPERATURE_WAIT SENSOR=extruder1 MINIMUM=228.0"])
+            "TEMPERATURE_WAIT SENSOR=extruder1 MINIMUM=229.0 MAXIMUM=231.5"])
         moves = self.extruded(out)
         self.assertAlmostEqual(sum(moves), 670.6, delta=0.1)
         self.assertTrue(all(move <= 100.0 for move in moves))
@@ -226,6 +233,41 @@ class NotowerPurgeTests(unittest.TestCase):
         out = self.purge(230.0, grams=1.0, temps=[0.0, 230.0, 0.0, 0.0],
                          seen=[1, 1, 0, 0], last=0)
         self.assertIn("C5_MOVE_TO_PURGE_BUCKET SPEED=300 ACCEL=20000", out)
+
+    def test_first_use_without_a_preheat_heats_to_the_first_layer_temperature(self):
+        # Still at standby (100): the slicer's M109 asks for the first-layer 220
+        out = self.purge(100.0, grams=1.0, temps=[0.0, 210.0, 0.0, 0.0],
+                         first_temps=[0.0, 220.0, 0.0, 0.0], seen=[1, 0, 0, 0])
+        self.assertEqual(out[1:3], [
+            "SET_HEATER_TEMPERATURE HEATER=extruder1 TARGET=220.0",
+            "TEMPERATURE_WAIT SENSOR=extruder1 MINIMUM=219.0 MAXIMUM=221.5"])
+
+    def test_first_use_already_preheated_keeps_its_target(self):
+        out = self.purge(220.0, grams=1.0, temps=[0.0, 210.0, 0.0, 0.0],
+                         first_temps=[0.0, 220.0, 0.0, 0.0], seen=[1, 0, 0, 0])
+        self.assertIn("SET_HEATER_TEMPERATURE HEATER=extruder1 TARGET=220.0", out)
+
+    def test_later_swap_purges_at_the_print_temperature(self):
+        out = self.purge(100.0, grams=1.0, temps=[0.0, 210.0, 0.0, 0.0],
+                         first_temps=[0.0, 220.0, 0.0, 0.0], seen=[0, 1, 0, 0])
+        self.assertIn("SET_HEATER_TEMPERATURE HEATER=extruder1 TARGET=210.0", out)
+
+    def test_first_layer_temperature_never_lowers_the_purge(self):
+        out = self.purge(100.0, grams=1.0, temps=[0.0, 230.0, 0.0, 0.0],
+                         first_temps=[0.0, 220.0, 0.0, 0.0], seen=[1, 0, 0, 0])
+        self.assertIn("SET_HEATER_TEMPERATURE HEATER=extruder1 TARGET=230.0", out)
+
+    def test_no_dwell_by_default(self):
+        out = self.purge(230.0, grams=1.0, temps=[0.0, 230.0, 0.0, 0.0])
+        self.assertEqual([line for line in out if line.startswith("G4")], [])
+
+    def test_fan_dwell_waits_in_the_bucket_with_the_fan_at_full(self):
+        out = self.purge(230.0, grams=1.0, temps=[0.0, 230.0, 0.0, 0.0],
+                         fan_dwell=3, wipe=1, commands=())
+        dwell = out.index("G4 P3000")
+        self.assertEqual(out[dwell - 1], "SET_FAN_SPEED FAN=fanM106 SPEED=1")
+        self.assertLess(out.index("G1 E-1.0 F1200"), dwell)
+        self.assertLess(dwell, out.index("C5_LEAVE_PURGE_BUCKET"))
 
     def test_current_target_without_a_print_temperature(self):
         out = self.purge(245.0, grams=1.0, temps=[0.0, 0.0, 0.0, 0.0])
