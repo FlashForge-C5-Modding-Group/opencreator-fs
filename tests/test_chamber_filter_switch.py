@@ -19,10 +19,16 @@ class ChamberFilterSwitchTest(unittest.TestCase):
                 said, _ = render("C5_MISC", printer)
                 self.assertIn("; chamber filter: %s;" % shown, said[0])
 
+    def test_a_print_without_it_ends_the_last_run_on(self):
+        for run_on in (0, 1):
+            with self.subTest(run_on=run_on):
+                _, lines = render("_OC_CHAMBER_FILTER_START", {
+                    "output_pin chamber_filter": {"value": 1.}, "fan_generic chamber_loop_fan": {},
+                    "gcode_macro _OC_CHAMBER_FILTER_START": {"run_on": run_on}})
+                self.assertEqual(lines[2:], [
+                    "UPDATE_DELAYED_GCODE ID=_OC_CHAMBER_FILTER_OFF DURATION=0",
+                    "SET_FAN_SPEED FAN=chamber_loop_fan SPEED=0"] if run_on else [])
 
-class ChamberWaitParkSwitchTest(unittest.TestCase):
-    def test_on_and_off_set_the_switch(self):
-        for name, value in (("ON", 1), ("OFF", 0)):
-            self.assertEqual(render("C5_MISC_CHAMBER_WAIT_PARK_" + name, {})[1],
-                             ["SET_PIN PIN=chamber_wait_park VALUE=%d" % value,
-                              "C5_MISC"])
+
+if __name__ == "__main__":
+    unittest.main()

@@ -468,12 +468,6 @@ print starts, holds it at 100% for high-temp filament (ABS, ASA, PC, nylon and
 so on), and keeps it on for 10 minutes after such a print or a heated-chamber
 print. Toggle it with `C5_MISC_CHAMBER_FILTER_ON` / `C5_MISC_CHAMBER_FILTER_OFF`.
 
-**chamber_wait_park** (default off, `chamber_wait_park_default`) homes and
-lowers the bed to Z135 before the Chamber Wait, which can shorten the heat-up.
-The print start homes again once the chamber is at temperature. Change the
-height with `variable_z` in `_OC_CHAMBER_WAIT_PARK`. Toggle it with
-`C5_MISC_CHAMBER_WAIT_PARK_ON` / `C5_MISC_CHAMBER_WAIT_PARK_OFF`.
-
 Fluidd's Fans & Outputs panel shows the virtual output pins **flow_calibration**,
 **purge**, **purge_line**, **bed_leveling**, **bed_soak**, **clog_detection**,
 **lower_bed_on_end**, **dock_on_cancel**, **gentle_toolchange**, **park_carriage_on_end**, **purge_wipe** (see Purge wipe),
