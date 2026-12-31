@@ -31,7 +31,7 @@ if [ -f "$FFMPEG_WRAPPER" ] && [ -f "$TIMELAPSE_FFMPEG" ] && ! cmp -s "$FFMPEG_W
         mv "$TIMELAPSE_FFMPEG.new" "$TIMELAPSE_FFMPEG"
 fi
 
-for component in opencreator_3mf opencreator_machine opencreator_cancel opencreator_updates opencreator_usb; do
+for component in opencreator_3mf opencreator_machine opencreator_cancel opencreator_updates opencreator_usb opencreator_history; do
     ln -sf "/usr/data/opencreator/moonraker/$component.py" \
         "$MOONRAKER/moonraker/components/$component.py"
     grep -q "^\[$component\]" "$OC/config/moonraker.conf" ||

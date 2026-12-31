@@ -345,6 +345,12 @@ class PairTest(base.TwoMachines):
         self.assertEqual(self.ask("GET", "/link/plugins"), [])
         self.assertEqual(ol.call_json(ol.load(self.printer.p), "printer", "GET", "/link/status")["host"], "sbc")
 
+    def test_the_sbc_is_told_the_hours_of_stock(self):
+        self.patch(op, "STOCK_TOTALS", str(self.root / "total.json"))
+        self.assertIsNone(self.there()["stock_totals"])
+        self.put("total.json", '{ "printTotalFilament" : 20, "printTotalTime" : 90 }\n/* Printer total */\n')
+        self.assertEqual(self.there()["stock_totals"], [90, 20])
+
     def test_the_buzzer_of_a_printer_that_runs_klipper(self):
         self.on_the_printer()
         with mock.patch.object(op, "_post") as post:
