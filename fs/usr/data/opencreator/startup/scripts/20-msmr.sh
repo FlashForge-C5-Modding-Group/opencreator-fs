@@ -22,6 +22,15 @@ log_launcher() {
 REPO=/usr/data/opencreator/startup/moonraker-repo.sh
 [ -f "$REPO" ] && sh "$REPO" repair >> "$LAUNCHER_LOG" 2>&1
 
+# Timelapse's ffmpeg. Copied, not linked: the installer writes to this path,
+# and through a link it would overwrite ours.
+FFMPEG_WRAPPER=/usr/data/opencreator/startup/timelapse-ffmpeg.sh
+TIMELAPSE_FFMPEG=/usr/data/opencreator/timelapse/ffmpeg
+if [ -f "$FFMPEG_WRAPPER" ] && [ -f "$TIMELAPSE_FFMPEG" ] && ! cmp -s "$FFMPEG_WRAPPER" "$TIMELAPSE_FFMPEG"; then
+    cp "$FFMPEG_WRAPPER" "$TIMELAPSE_FFMPEG.new" && chmod 755 "$TIMELAPSE_FFMPEG.new" &&
+        mv "$TIMELAPSE_FFMPEG.new" "$TIMELAPSE_FFMPEG"
+fi
+
 for component in opencreator_3mf opencreator_machine opencreator_cancel opencreator_updates opencreator_usb; do
     ln -sf "/usr/data/opencreator/moonraker/$component.py" \
         "$MOONRAKER/moonraker/components/$component.py"
