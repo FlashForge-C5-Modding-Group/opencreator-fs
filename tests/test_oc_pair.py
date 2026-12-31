@@ -323,6 +323,66 @@ class PairTest(base.TwoMachines):
         self.assertFalse(self.there()["settings_newer"])
         self.assertIn("on the SBC", self.host("sbc")[1])
 
+    def on_the_printer(self):
+        self.printer.p.tunneled = False
+        os.chmod(op.TUNNELED, 0o644)
+
+    def test_linked_while_the_printer_runs_klipper(self):
+        self.on_the_printer()
+        self.configs()
+        op.away(self.sbc.p, True)
+        there = self.sbc.hello()
+        self.assertEqual((there["host"], there["klipper"]), ("printer", True))
+        self.assertFalse(self.printer.hello()["klipper"])
+        self.moonraker.asked.clear()
+        self.sbc.tend(there, self.sbc.follower(), "c1")         # Klipper stays off here, and nothing is sent there
+        self.assertEqual(self.moonraker.asked, [])
+        self.assertTrue(op.klipper_away(self.sbc.p))
+        for target, body in (("/link/config", {"given": {}, "sure": True}), ("/link/move", {})):
+            with self.assertRaisesRegex(ol.LinkError, "runs Klipper itself"):
+                self.ask("POST", target, body)
+        self.assertIn("files", self.ask("GET", "/link/config"))
+        self.assertEqual(self.ask("GET", "/link/plugins"), [])
+        self.assertEqual(ol.call_json(ol.load(self.printer.p), "printer", "GET", "/link/status")["host"], "sbc")
+
+    def test_the_buzzer_of_a_printer_that_runs_klipper(self):
+        self.on_the_printer()
+        with mock.patch.object(op, "_post") as post:
+            self.ask("POST", "/link/beep", {"duration": 200, "level": 50})
+        self.assertEqual(post.call_args[0][1:], ("/printer/gcode/script", {
+            "script": "C5_BUZZER DURATION=200 FREQUENCY=2500 LEVEL=50"}))
+        self.printer.p.url = "http://127.0.0.1:1"
+        with self.assertRaisesRegex(ol.LinkError, "buzzer"):
+            self.ask("POST", "/link/beep", {})
+
+    def test_found_again_with_the_old_key_without_the_cable(self):
+        self.on_the_printer()
+        shutil.rmtree(str(self.usb))                            # unplugged
+        lost = dict(ol.load(self.printer.p), address="127.0.0.9", port=self.sbc.server_port)
+        self.patch(oc, "find_tunnels", lambda: [("http://127.0.0.1:7125", "")])
+        oc.save_url(self.printer.p, "")
+        for key, found in (("f" * 32, False), (self.key, True)):    # another SBC on the network, then ours
+            ol.save(self.printer.p, dict(lost, key=key))
+            self.printer.search_at = 0
+            with mock.patch.object(ol, "pair") as pair:
+                self.assertEqual(self.printer.look_for_sbc(), found)
+                pair.assert_not_called()
+            self.assertEqual(ol.load(self.printer.p)["address"], "127.0.0.1" if found else "127.0.0.9")
+        self.assertEqual(self.printer.hello()["host"], "sbc")
+        self.assertEqual(ol.load(self.printer.p)["key"], self.key)
+
+    def test_the_link_starts_only_with_an_sbc(self):
+        with mock.patch.object(oc, "start_items") as start:
+            self.printer.p.tunneled = False
+            oc.start_link(self.printer.p)                       # linked
+            self.assertEqual(start.call_count, 1)
+            self.unlink()
+            oc.start_link(self.printer.p)                       # an SBC on the cable
+            self.assertEqual(start.call_count, 2)
+            shutil.rmtree(str(self.usb))
+            oc.start_link(self.printer.p)                       # a printer by itself
+            self.assertEqual(start.call_count, 2)
+
     def test_refused_when_it_cant_work(self):
         code, said = self.host("sbc", "printer")
         self.assertEqual((code, "no Klipper of its own" in said), (1, True), said)

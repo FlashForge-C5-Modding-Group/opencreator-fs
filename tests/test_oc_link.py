@@ -236,11 +236,12 @@ class LinkTest(TwoMachines):
             self.assertEqual(oc.main(["link", "127.0.0.1"]), 0)
         self.assertEqual(ol.load(self.sbc.p)["key"], self.key)
 
-    def test_a_printer_running_klipper_itself_has_no_link(self):
+    def test_a_printer_running_klipper_itself_is_linked_too(self):
         with mock.patch.dict(os.environ, dict(self.env("printer"), OC_TUNNELED="")):
-            self.assertEqual(oc.main(["link"]), 1)
+            self.assertEqual(oc.main(["link"]), 0)
+            self.assertEqual(oc.main(["--on", "sbc", "list"]), 0)
+            os.unlink(ol.path(self.printer.p))
             self.assertEqual(oc.main(["--on", "sbc", "list"]), 1)
-            self.assertEqual(oc.main(["--on", "printer", "list"]), 0)
 
 
 if __name__ == "__main__":
