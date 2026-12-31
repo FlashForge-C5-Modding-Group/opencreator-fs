@@ -186,6 +186,10 @@ The first run after install only notes the checkout's commit
   After new startup files go in, `startup/moonraker-repo.sh live` puts right a
   Moonraker checkout Moonraker calls invalid straight away (see
   [MOONRAKER_REPO.md](MOONRAKER_REPO.md)).
+- `startup/installer-version` is the newest USB installer. `scripts/00-installer-version.sh`
+  puts it into `/usr/data/opencreator/install.json` after an update and at boot, unless a newer
+  one is there, so the installer says that the printer is up to date. Raise it with every new
+  installer version.
 - The nginx snippets in `/usr/data/nginx/conf.d` are updated.
 - GrumpyScreen's translations (`fs/usr/data/grumpyscreen/languages`) are copied beside its
   binary, only where it is installed. Languages you added yourself are kept. The screen

@@ -12,6 +12,9 @@ export PATH=$PATH:/opt/bin
 # FlashForge's LD_LIBRARY_PATH breaks Entware's git
 unset LD_LIBRARY_PATH
 
+# "live" is the one thing every updater runs from the new files, older ones too
+[ "$1" != live ] || sh "$(dirname "$0")/scripts/00-installer-version.sh"
+
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') moonraker repo: $*"; }
 g() { git -C "$MR" "$@"; }
 

@@ -15,6 +15,7 @@ sh /usr/data/opencreator/startup/flash-pending.sh
 
 # Don't let the kernel hold 64 MB of RAM back
 sh "$SCRIPTS/00-memory.sh"
+sh "$SCRIPTS/00-installer-version.sh"
 sh "$SCRIPTS/05-entfix.sh"
 sh "$SCRIPTS/06-sftp.sh"
 # USB Ethernet (and usb-serial where the kernel lacks it, before c5_socat looks for it)
