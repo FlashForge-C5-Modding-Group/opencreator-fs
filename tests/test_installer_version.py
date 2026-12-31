@@ -25,7 +25,7 @@ class InstallerVersionTest(unittest.TestCase):
         """The whole install.json, as the installer writes it, once the script ran."""
         self.state.write_text('{\n  "installer_version": "%s",\n  "mode": "soc",\n  "backup": "none"\n}\n' % version)
         subprocess.run(["sh", str(self.oc / "startup" / script), *args], check=True,
-                       env={"PATH": "/usr/bin:/bin", "OC_MOONRAKER": str(self.oc / "none")})
+                       env={"PATH": "/usr/bin:/bin", "OC_MOONRAKER": str(self.oc / "none"), "OC_NOTES_RESTART": "1"})
         self.assertEqual(list(self.oc.glob("install.json?*")), [])
         return json.loads(self.state.read_text())
 

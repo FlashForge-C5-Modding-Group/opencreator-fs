@@ -13,7 +13,10 @@ export PATH=$PATH:/opt/bin
 unset LD_LIBRARY_PATH
 
 # "live" is the one thing every updater runs from the new files, older ones too
-[ "$1" != live ] || sh "$(dirname "$0")/scripts/00-installer-version.sh"
+if [ "$1" = live ]; then
+    sh "$(dirname "$0")/scripts/00-installer-version.sh"
+    [ -n "$OC_NOTES_RESTART" ] || sh "$(dirname "$0")/restart-needed.sh" "$PPID"
+fi
 
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') moonraker repo: $*"; }
 g() { git -C "$MR" "$@"; }

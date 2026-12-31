@@ -198,6 +198,21 @@ The first run after install only notes the checkout's commit
 - `/usr/prog/PROGRAM/software/firmwareExe` is updated only while it's the OpenCreator
   launcher, never over FlashForge's own binary, so a rollback to stock stays.
 
+### What has to restart
+
+The updater notes what an update needs in `plugins/.restart.json`, with the boot it was in and the
+seconds since that boot: `config` (configs were merged), `klipper` (Kalico or `plugin-manager`
+changed) or `reboot` (`startup`, `firmware`, `tunneled`, `moonraker`, nginx). `mcu-flash` and
+`fluidd` need nothing. `plugin-manager/oc_plugin_menu.py` in Klipper looks at it every 10 seconds:
+
+- For as long as it's true there is a warning among Klipper's own (`configfile.warnings`), which
+  Fluidd, Mainsail and HappyScreen show.
+- Once, when nothing prints and no macro runs, it opens a dialog with a restart button.
+  Firmware queued in `mcu-flash-pending` needs the power switch, so that one has no button.
+- A linked SBC shows it for the printer too (`restart` in the answer of `/link/hello`).
+- Updaters from before this run `moonraker-repo.sh live` from the new files. That calls
+  `startup/restart-needed.sh`, which opens the dialog itself once they are done.
+
 If the opencreator-fs checkout is missing (installs from before it was kept), the
 updater clones it, and Moonraker's update manager uses it from then on.
 

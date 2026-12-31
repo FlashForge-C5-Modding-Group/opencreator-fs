@@ -2,6 +2,7 @@ import http.server
 import json
 import os
 import pathlib
+import shutil
 import stat
 import sys
 import time
@@ -217,6 +218,21 @@ class PairTest(base.TwoMachines):
         with mock.patch.object(oc, "say") as say:       # not again every minute
             op.update_printer(self.sbc.p, oc, self.ask, "c3")
             say.assert_not_called()
+
+    def test_the_sbc_knows_what_the_printer_waits_for(self):
+        def said():
+            op.note_printer(self.sbc.p, self.there())
+            return op._state(self.sbc.p, ".printer-restart.json")["need"]
+        self.assertIsNone(said())
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            boot = f.read().strip()
+        path = self.put("usr/data/opencreator/plugins/.restart.json", json.dumps({"boot": boot, "reboot": 1}))
+        self.assertEqual(said(), "reboot")
+        self.put("usr/data/opencreator/mcu-flash-pending/flash.sh", "")
+        self.assertEqual(said(), "power")
+        shutil.rmtree(str(self.root / "usr/data/opencreator/mcu-flash-pending"))
+        path.write_text(json.dumps({"boot": "the one before", "reboot": 1}))
+        self.assertIsNone(said())
 
     def test_not_during_a_print(self):
         self.moonraker.state = "printing"
