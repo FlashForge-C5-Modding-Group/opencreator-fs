@@ -19,13 +19,7 @@ post() {
     curl -fs -X POST -H 'Content-Type: application/json' -d @- "$API" >/dev/null
 }
 
-# Seeded once; after that the key exists and the user's edits are kept
-if [ -f "$MACROS" ] && ! curl -fs "$API?namespace=fluidd&key=macros" >/dev/null 2>&1; then
-    { printf '{"namespace":"fluidd","key":"macros","value":'; cat "$MACROS"; printf '}'; } | post
-fi
-
-# Macros an update adds to a category in macros.json join that category on
-# printers seeded before it; macros the user already placed stay put
+# Categories in Fluidd and Mainsail; macros the user already placed stay put
 if [ -f "$MACROS" ] && [ -x "$MPY" ]; then
     "$MPY" /usr/data/opencreator/fluidd/fluidd_macros.py "$API" "$MACROS"
 fi

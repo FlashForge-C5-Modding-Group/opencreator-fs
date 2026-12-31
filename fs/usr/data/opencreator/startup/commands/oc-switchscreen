@@ -105,24 +105,21 @@ latest_happy() {
     esac
 }
 
-# The latest release, with the settings and translations opencreator-fs has for it,
-# as the OpenCreator Installer sets it up.
+# The latest release, with the settings opencreator-fs has for it, as the OpenCreator
+# Installer sets it up.
 install_happy() {
     src=$OC_ROOT/usr/data/opencreator/opencreator-fs/fs/usr/data/happyscreen
     [ -f "$src/happyscreen.cfg" ] ||
         die "HappyScreen isn't installed, and this OpenCreator is too old to add it. Update OpenCreator, or use the OpenCreator Installer (touchscreen setting)."
     latest_happy
     echo "Downloading HappyScreen $tag from https://github.com/$HAPPY_REPO/releases"
-    mkdir -p "$HAPPY_DIR/languages" || die "could not create $HAPPY_DIR"
+    mkdir -p "$HAPPY_DIR" || die "could not create $HAPPY_DIR"
     if ! fetch -L --retry 3 -o "$HAPPY.new" "$url" ||
         [ "$(dd if="$HAPPY.new" bs=1 skip=1 count=3 2>/dev/null)" != ELF ]; then
         rm -f "$HAPPY.new"
         die "could not download HappyScreen $tag. Nothing was changed."
     fi
     [ -f "$HAPPY.cfg" ] || cp "$src/happyscreen.cfg" "$HAPPY.cfg"
-    set +f
-    cp "$src"/languages/* "$HAPPY_DIR/languages/"
-    set -f
     # Moonraker's update manager reads the installed version from here
     printf '{"project_name": "happyscreen", "project_owner": "%s", "version": "%s", "asset_name": "happyscreen"}\n' \
         "${HAPPY_REPO%%/*}" "$tag" > "$HAPPY_DIR/release_info.json"

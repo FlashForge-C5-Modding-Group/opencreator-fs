@@ -71,7 +71,6 @@ class SwitchScreenTest(unittest.TestCase):
         folder = self.data / "happyscreen"
         self.assertEqual(json.loads((folder / "release_info.json").read_text())["version"], "1.2.3")
         self.assertTrue((folder / "happyscreen.cfg").is_file())
-        self.assertTrue((folder / "languages" / "ja-22.bin").is_file())
         for name, record in (("grumpy", "yes"), ("helix", "helix"), ("happy", "happy")):
             r = self.run_it(name)
             self.assertEqual(r.returncode, 0, r.stderr)

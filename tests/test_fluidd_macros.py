@@ -53,6 +53,35 @@ class FluiddMacrosTest(unittest.TestCase):
         self.assertIn("VFA_GRAPH_MENU", calibration_names(value))
         self.assertEqual(value["expanded"][-1], len(value["categories"]))
 
+    def groups(self, value):
+        return {g["name"]: [m["name"] for m in g["macros"]] for g in value["macrogroups"].values()}
+
+    def test_a_new_mainsail_gets_groups_with_every_macro(self):
+        loaded = ["MY_OWN", "switchscreen", "VFA_MENU", "_HIDDEN", "VFA_MOTORS_MENU"]
+        value, done, changed = fluidd_macros.sort_mainsail(SEED, None, None, loaded)
+        self.assertTrue(changed)
+        self.assertEqual(value["mode"], "expert")
+        got = self.groups(value)
+        self.assertEqual(got["Other"], ["MY_OWN"])      # expert mode shows only what is in a group
+        self.assertIn("VFA_MENU", got["Calibrations"])
+        self.assertIn("switchscreen", got["Misc"])
+        self.assertFalse(any(n in names for names in got.values() for n in ("_HIDDEN", "VFA_MOTORS_MENU")))
+        self.assertFalse(fluidd_macros.sort_mainsail(SEED, value, done, loaded)[2])
+
+        # taken out by the user, then an update brings one
+        for g in value["macrogroups"].values():
+            g["macros"] = [m for m in g["macros"] if m["name"] != "VFA_MENU"]
+        value, done, changed = fluidd_macros.sort_mainsail(SEED, value, done, loaded + ["OC_PLUGINS"])
+        self.assertTrue(changed)
+        self.assertEqual(self.groups(value)["Plugins"], ["OC_PLUGINS"])
+        self.assertNotIn("VFA_MENU", self.groups(value).get("Calibrations", []))
+
+    def test_a_mainsail_layout_of_the_user_stays(self):
+        for own in ({"mode": "simple"}, {"hiddenMacros": ["A"]}, {"macrogroups": {"x": {"name": "Mine", "macros": []}}}):
+            with self.subTest(own=own):
+                self.assertEqual(fluidd_macros.sort_mainsail(SEED, dict(own), None, ["A"]), (own, None, False))
+        self.assertFalse(fluidd_macros.sort_mainsail(SEED, {"mode": "simple"}, ["B"], ["A"])[2])
+
     def test_every_vfa_and_shaper_macro_is_in_calibrations(self):
         # anything left out lands uncategorised in Fluidd
         configs = (ROOT / "fs" / "usr" / "data" / "config").glob("*.cfg")

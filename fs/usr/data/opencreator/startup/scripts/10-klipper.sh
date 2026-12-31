@@ -47,6 +47,7 @@ command -v taskset >/dev/null 2>&1 && NICE="$NICE taskset -c 0"
 PLUGINS=/usr/data/opencreator/plugin-manager/oc-plugin
 [ -d /opt/bin ] && [ -f "$PLUGINS" ] && ln -sf "$PLUGINS" /opt/bin/oc-plugin
 [ -d /opt/bin ] && ln -sf /usr/data/opencreator/startup/commands/oc-switchscreen /opt/bin/oc-switchscreen
+[ -d /opt/bin ] && ln -sf /usr/data/opencreator/startup/commands/oc-switchhost /opt/bin/oc-switchhost
 
 # A build of Klipper's C code that was cut short can leave a c_helper.so that
 # does not load but is newer than its sources, so Klipper never builds it again.

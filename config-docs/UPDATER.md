@@ -187,10 +187,10 @@ The first run after install only notes the checkout's commit
   Moonraker checkout Moonraker calls invalid straight away (see
   [MOONRAKER_REPO.md](MOONRAKER_REPO.md)).
 - The nginx snippets in `/usr/data/nginx/conf.d` are updated.
-- GrumpyScreen's and HappyScreen's translations (`fs/usr/data/grumpyscreen/languages` and
-  `fs/usr/data/happyscreen/languages`) are copied beside their binaries, only where that
-  screen is installed. Languages you added yourself are kept. The screen picks up changes
-  the next time it starts.
+- GrumpyScreen's translations (`fs/usr/data/grumpyscreen/languages`) are copied beside its
+  binary, only where it is installed. Languages you added yourself are kept. The screen
+  picks up changes the next time it starts. HappyScreen has its own inside the program, so
+  they come with a HappyScreen update.
 - `/usr/prog/PROGRAM/software/firmwareExe` is updated only while it's the OpenCreator
   launcher, never over FlashForge's own binary, so a rollback to stock stays.
 
@@ -248,7 +248,8 @@ when they differ.
 ## Tunneled printers (`oc-tunneled`)
 
 A tunneled printer runs no Moonraker or updater on its SoC, so nothing pulls opencreator-fs there.
-Over SSH on the printer, `oc-tunneled`:
+The SBC has it run `oc-tunneled` after each of its own updates, once the two are linked
+(`plugin-manager/oc_pair.py`, `update_printer`). Over SSH it does the same. `oc-tunneled`:
 
 1. pulls the opencreator-fs checkout (`/usr/data/opencreator/opencreator-fs`) to the newest
    commit of its branch, the way Moonraker's update manager does on a SoC install;

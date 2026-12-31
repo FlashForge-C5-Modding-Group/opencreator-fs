@@ -1,0 +1,5 @@
+#!/bin/sh
+# oc-switchhost                 which of the two runs Klipper: this printer or its SBC
+# oc-switchhost printer | sbc   move it there, with its settings; the printer restarts
+# The work is in plugin-manager/oc_pair.py and oc_commands.py.
+OC_PROGRAM=oc_commands.py exec sh /usr/data/opencreator/plugin-manager/oc-plugin switchhost "$@"

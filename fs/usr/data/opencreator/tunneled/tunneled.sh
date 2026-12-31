@@ -8,6 +8,7 @@ export PATH=$PATH:/opt/bin
 chmod 755 /usr/data/opencreator/tunneled/oc-tunneled 2>/dev/null
 [ -d /opt/bin ] && ln -sf /usr/data/opencreator/tunneled/oc-tunneled /opt/bin/oc-tunneled
 [ -d /opt/bin ] && ln -sf /usr/data/opencreator/startup/commands/oc-switchscreen /opt/bin/oc-switchscreen
+[ -d /opt/bin ] && ln -sf /usr/data/opencreator/startup/commands/oc-switchhost /opt/bin/oc-switchhost
 
 # MCU firmware the installer or oc-tunneled left for this power-on, before the tunnel wakes the boards
 sh /usr/data/opencreator/startup/flash-pending.sh

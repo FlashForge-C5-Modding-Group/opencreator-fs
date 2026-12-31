@@ -1,6 +1,8 @@
+import contextlib
 import http.client
 import http.server
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -20,6 +22,7 @@ oc = importlib.util.module_from_spec(SPEC)
 sys.modules["oc_plugin"] = oc       # it hands itself to oc_link
 SPEC.loader.exec_module(oc)
 ol = oc.oc_link
+import oc_commands as commands  # noqa: E402
 
 
 class PluginWeb(http.server.BaseHTTPRequestHandler):
@@ -36,7 +39,7 @@ class PluginWeb(http.server.BaseHTTPRequestHandler):
         pass
 
 
-class LinkTest(unittest.TestCase):
+class TwoMachines(unittest.TestCase):
     def setUp(self):
         self.tmp = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp)
@@ -78,6 +81,8 @@ class LinkTest(unittest.TestCase):
         r = c.getresponse()
         return r.status, r.read()
 
+
+class LinkTest(TwoMachines):
     def test_each_side_sees_the_other(self):
         self.plugin(self.printer)
         link = ol.load(self.sbc.p)
@@ -132,6 +137,57 @@ class LinkTest(unittest.TestCase):
             self.assertEqual(self.raw(self.printer, "POST", "/peer/beep", b"{}")[0], 404)    # the SBC has no buzzer
         with mock.patch.object(ol, "BEEP_PORT", 1):
             self.assertEqual(self.raw(self.sbc, "POST", "/peer/beep", b"{}")[0], 502)
+
+    def test_settings_go_to_the_printer_only(self):
+        for side in (self.printer, self.sbc):
+            config = pathlib.Path(side.p.config)
+            config.mkdir(exist_ok=True)
+            (config / "printer.cfg").write_text("[printer]\n")
+        (pathlib.Path(self.sbc.p.config) / "mine.cfg").write_text("[mine]\n")
+        given = {"given": ol.oc_config.gather(self.sbc.p), "sure": True}
+        got = ol.call_json(ol.load(self.sbc.p), "sbc", "POST", "/link/config", given)
+        self.assertEqual(got["changed"], ["mine.cfg"])
+        self.assertIn("mine.cfg", ol.call_json(ol.load(self.sbc.p), "sbc", "GET", "/link/config")["files"])
+        with self.assertRaisesRegex(ol.LinkError, "not found"):     # nobody writes to the SBC from there
+            ol.call_json(ol.load(self.printer.p), "printer", "POST", "/link/config", given)
+
+    def test_plugins_read_the_settings_and_switch_the_screen_but_never_write_settings(self):
+        (pathlib.Path(self.printer.p.config)).mkdir(exist_ok=True)
+        (pathlib.Path(self.printer.p.config) / "mine.cfg").write_text("[mine]\n")
+        self.assertIn("mine.cfg", json.loads(self.raw(self.sbc, "GET", "/peer/config")[1])["files"])
+        self.assertEqual(self.raw(self.sbc, "POST", "/peer/config", b"{}")[0], 404)
+        with mock.patch.object(ol, "switch_screen", return_value=(0, "on")) as switch:
+            self.assertEqual(self.raw(self.sbc, "POST", "/peer/screen", b'{"screen": "happy"}'),
+                             (200, b'{"code": 0, "output": "on"}'))
+            for bad in (b'{"screen": "; reboot"}', b'{"screen": ["happy", "--force"]}', b'{}'):
+                self.assertEqual(self.raw(self.sbc, "POST", "/peer/screen", bad)[0], 400)
+            switch.assert_called_once_with("happy")
+        self.assertEqual(self.raw(self.printer, "POST", "/peer/screen", b'{"screen": "happy"}')[0], 404)
+
+    def command(self, *argv):
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, self.env("sbc")), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = commands.main(list(argv))
+        return code, out.getvalue()
+
+    def test_commands_of_the_sbc(self):
+        with mock.patch.object(ol, "switch_screen", return_value=(0, "GrumpyScreen is on\n")) as switch:
+            self.assertEqual(self.command("switchscreen", "grumpy"), (0, "GrumpyScreen is on\n"))
+            self.command("switchscreen")
+            self.assertEqual([c.args for c in switch.call_args_list], [("grumpy",), ("status",)])
+        for side in (self.printer, self.sbc):
+            pathlib.Path(side.p.config).mkdir()
+            (pathlib.Path(side.p.config) / "printer.cfg").write_text("[printer]\n")
+        (pathlib.Path(self.sbc.p.config) / "mine.cfg").write_text("[mine]\n")
+        code, said = self.command("config-sync", "to-printer")
+        self.assertEqual((code, "never worked" in said), (1, True), said)
+        ol.oc_config.write_status(self.sbc.p, tunnel=True)
+        code, said = self.command("config-sync", "to-printer")
+        self.assertEqual((code, "Changed on the printer: mine.cfg" in said), (0, True), said)
+        self.assertIn("Last time: ", self.command("config-sync")[1])
+        self.assertIn("same already", self.command("config-sync", "from-printer")[1])
+        self.assertIn("no longer", self.command("config-sync", "auto", "off")[1])
+        self.assertIn("are not copied", self.command("config-sync")[1])
 
     def test_only_enabled_plugins_with_a_port_are_reached(self):
         self.assertEqual(self.raw(self.sbc, "GET", "/peer/plugin/hello/")[0], 404)

@@ -34,7 +34,7 @@ noise level. It takes about 8 minutes. One measurement repeated varies by about
 10-30% at low speeds, where the frame resonates, so small differences there
 are noise.
 
-Both are in Fluidd's Calibrations. Printers set up before a macro was added to
+Both are under Calibrations in Fluidd and Mainsail. Printers set up before a macro was added to
 `fluidd/macros.json` get it there at the next start (`fluidd_macros.py`, run
 by `25-fluidd-macros.sh`); macros already placed stay where they are.
 

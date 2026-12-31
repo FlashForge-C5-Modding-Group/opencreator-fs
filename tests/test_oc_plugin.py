@@ -250,9 +250,8 @@ class PluginTest(unittest.TestCase):
         config.get = lambda key: cfg.get("oc_plugin_menu", key)
         config.get_printer.return_value = mock.Mock(
             get_reactor=lambda: reactor, lookup_object=lambda name, *d: {"gcode": gcode, "print_stats": stats}[name])
-        # this checkout's oc-plugin, with the Python of the tests
-        script = self.tmp / "oc-plugin"
-        script.write_text('exec "%s" "%s" "$@"\n' % (sys.executable, MODULE))
+        # this checkout's oc-plugin script
+        script = MODULE.parent / "oc-plugin"
         module.OC_PLUGIN = str(script)
         module.load_config(config)
 
@@ -326,6 +325,64 @@ class PluginTest(unittest.TestCase):
         self.assertIn("// action:prompt_text Added later", run("OC_PLUGIN_MARKET_INFO", ID="late"))
         self.assertNotIn("Late", (self.tmp / "config" / "plugins" / oc.MENU).read_text())
 
+    def test_switchhost_asks_first(self):
+        self.run_cli("sync")
+        run = self.menu()
+        said = run("_OC_SWITCHHOST")
+        self.assertIn("// action:prompt_button Move Klipper|switchhost host=printer CONFIRM=1|warning", said)
+        self.assertIn("// action:prompt_button Move Klipper|switchhost host=printer CONFIRM=1|warning",
+                      run("_OC_SWITCHHOST", HOST="printer"))
+        for bad in ("sbc", "other"):
+            with self.assertRaises(RuntimeError):
+                run("_OC_SWITCHHOST", HOST=bad)
+
+    def test_switchhost_is_only_there_with_two_machines(self):
+        cfg = self.tmp / "config" / "plugins" / oc.MENU
+        self.run_cli("sync")
+        self.assertNotIn("switchhost", cfg.read_text())
+
+    def test_switchscreen_macro(self):
+        script = self.tmp / "oc-switchscreen"
+        write(script, 'echo "asked for $1"; [ "$1" != helix ]\n')
+        with mock.patch.dict(os.environ, {"OC_SWITCHSCREEN": str(script), "OC_HOST": "printer"}):
+            self.run_cli("sync")
+            run = self.menu()
+            self.assertIn("// action:prompt_button HappyScreen|switchscreen screen=happy|primary", run("_OC_SWITCHSCREEN"))
+            with self.assertRaisesRegex(RuntimeError, "screen is"):
+                run("_OC_SWITCHSCREEN", SCREEN="other")
+            run("_OC_SWITCHSCREEN", SCREEN="GRUMPY")
+            said = run.finish()
+            self.assertIn("// action:prompt_text asked for grumpy", said)
+            self.assertIn("// action:prompt_begin Switching to GrumpyScreen: done", said)
+            run("_OC_SWITCHSCREEN", SCREEN="helixscreen")
+            self.assertTrue(any("it didn't work" in line for line in run.finish()))
+
+    def test_config_sync_is_offered_once_the_tunnel_worked(self):
+        menu = self.tmp / "config" / "plugins" / oc.MENU
+        with mock.patch.dict(os.environ, {"OC_HOST": "sbc", "OC_INSTALL_MODE": "sbc"}):
+            self.run_cli("sync")
+            self.assertNotIn("OC_CONFIG_SYNC", menu.read_text())
+            p = oc.Paths()
+            with mock.patch.object(oc, "_api", return_value={"result": {"state": "startup"}}):
+                self.assertFalse(oc.tunnel_seen(p))
+            with mock.patch.object(oc, "_api", return_value={"result": {"state": "ready"}}):
+                self.assertTrue(oc.tunnel_seen(p))
+            self.assertTrue(oc.tunnel_seen(p))      # also when Klipper is off
+            self.assertIn("[gcode_macro OC_CONFIG_SYNC]", menu.read_text())
+            run = self.menu()
+            self.assertTrue(any("USB cable" in line for line in run("_OC_CONFIG_SYNC")))
+            write(self.tmp / "plugins" / ".link.json", '{"key": "ab", "address": "127.0.0.1"}')
+            self.assertTrue(any("OC_CONFIG_SYNC TO=PRINTER" in line for line in run("_OC_CONFIG_SYNC")))
+            self.assertTrue(any("OC_CONFIG_SYNC FROM=PRINTER CONFIRM=1" in line
+                                for line in run("_OC_CONFIG_SYNC", FROM="printer")))
+            with self.assertRaisesRegex(RuntimeError, "Use one of"):
+                run("_OC_CONFIG_SYNC", TO="PRINTER", AUTO="1")
+            run("_OC_CONFIG_SYNC", AUTO="0")
+            run.finish()
+            self.assertIs(oc.oc_config.read_status(p)["auto"], False)
+        with mock.patch.dict(os.environ, {"OC_HOST": "printer"}):
+            self.assertFalse(oc.tunnel_seen(oc.Paths()))    # a printer that runs Klipper itself
+
     def test_install_and_remove_from_the_dialogs(self):
         with self.write_catalog([{"id": "hello", "name": "Hello", "url": str(self.src)}]):
             write(pathlib.Path(oc.Paths().catalog_cache), (self.tmp / "catalog.json").read_text())
@@ -384,7 +441,7 @@ class PluginTest(unittest.TestCase):
         lock = oc.start_job(oc.Paths())
         with mock.patch("sys.stderr") as err:
             self.assertEqual(self.run_cli("--job", "remove", "hello"), 1)
-        self.assertIn("another plugin is still", "".join(c.args[0] for c in err.write.call_args_list))
+        self.assertIn("still being changed", "".join(c.args[0] for c in err.write.call_args_list))
         lock.close()
         answers = {"print_stats": {"state": "standby"}}
         with mock.patch.object(oc, "_api", return_value={"result": {"status": answers}}) as api, \
