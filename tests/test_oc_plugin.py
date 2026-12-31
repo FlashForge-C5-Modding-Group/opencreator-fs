@@ -651,6 +651,36 @@ class PluginTest(unittest.TestCase):
         conf = (self.tmp / "config" / "plugins" / "moonraker" / "hello.conf").read_text()
         self.assertIn("origin: https://github.com/some-group/new-name.git\n", conf)
 
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_a_plugin_updates_itself(self):
+        g = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"]
+        subprocess.run(["git", "init", "-q", "-b", "main", str(self.src)], check=True)
+        data = json.loads((self.src / oc.MANIFEST).read_text())
+        data.update(startup=[{"name": "main", "exec": "main.sh"}], scripts={"update": "update.sh"})
+
+        def version(number, then):
+            write(self.src / oc.MANIFEST, json.dumps(dict(data, version=number)))
+            write(self.src / "main.sh", 'echo "%s" >> "$OC_PLUGIN_DATA/ran"\n%s\nexec sleep 60\n' % (number, then))
+            write(self.src / "update.sh", 'echo "from the script"\necho "script" >> "$OC_PLUGIN_DATA/ran"\n')
+            subprocess.run(g + ["-C", str(self.src), "add", "-A"], check=True)
+            subprocess.run(g + ["-C", str(self.src), "commit", "-qm", number], check=True)
+        version("1.0.0", 'until [ -e "$OC_PLUGIN_DATA/go" ]; do sleep 0.1; done\n"%s" "%s" update "$OC_PLUGIN_ID" --no-restart | cat'
+                % (sys.executable, MODULE))
+        self.addCleanup(self.run_cli, "stop", "hello")
+        self.assertEqual(self.run_cli("install", "file://%s" % self.src, "--no-restart"), 0)
+        version("2.0.0", "")
+        folder = self.tmp / "plugins" / ".data" / "hello"
+        write(folder / "go", "")
+        for _ in range(100):
+            if "2.0.0" in (folder / "ran").read_text() if (folder / "ran").exists() else False:
+                break
+            time.sleep(0.1)
+        self.assertEqual((folder / "ran").read_text().split(), ["1.0.0", "script", "2.0.0"])
+        p = oc.Paths()
+        with open(oc.log_path(p, "hello", "main")) as f:
+            self.assertIn("from the script", f.read())
+        self.assertTrue(oc.item_pid(p, "hello", "main"))
+
     def test_update_follows_a_renamed_repository(self):
         self.installed_from("https://github.com/some-group/old-name")
         with self.github("https://github.com/some-group/new-name"), mock.patch.object(oc, "pull"):
