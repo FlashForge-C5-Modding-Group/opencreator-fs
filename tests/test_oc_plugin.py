@@ -433,6 +433,21 @@ class PluginTest(unittest.TestCase):
                 run("_OC_PLUGIN_INSTALL", ID=wrong, CONFIRM="1")
         self.assertIn("// action:prompt_begin Plugins (1)", run("_OC_PLUGIN_REMOVE"))       # no ID: choose one
 
+    def test_dialogs_work_in_folders_that_are_not_the_usual_ones(self):
+        """An SBC's Klipper isn't started with the folders that its oc-plugin command knows."""
+        self.run_cli("install", str(self.src), "--no-restart")
+        run = self.menu()
+        home = self.tmp / "home"
+        home.mkdir()
+        klipper = {k: v for k, v in os.environ.items() if not k.startswith("OC_")}
+        with mock.patch.dict(os.environ, dict(klipper, HOME=str(home)), clear=True):
+            run("OC_PLUGIN_DISABLE", ID="hello")
+            said = run.finish()
+        self.assertIn("// action:prompt_begin Turning off hello: done", said)
+        self.assertFalse((self.tmp / "config" / "plugins" / "hello.cfg").exists())
+        self.assertFalse((self.tmp / "klipper" / "klippy" / "plugins" / "oc_hello.py").exists())
+        self.assertEqual(list(home.iterdir()), [])
+
     def test_one_job_at_a_time_and_it_leaves_the_restart_to_the_button(self):
         with mock.patch.object(oc, "_api") as api:
             self.assertEqual(self.run_cli("--job", "install", str(self.src)), 0)

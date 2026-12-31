@@ -170,6 +170,17 @@ class UpdaterNotesTest(unittest.TestCase):
         self.assertEqual(self.updated("plugin-manager/oc_plugin.py"), {"boot", "klipper"})
         self.assertEqual(self.updated("startup/scripts/10-klipper.sh"), {"boot", "klipper", "reboot"})
 
+    def test_an_sbc_notes_it_where_its_klipper_looks(self):
+        config = self.tmp / "config"
+        self.assertIsNone(up.PiUpdater(config_dir=str(config), repo=self.fs).restart_dir)       # no plugins yet
+        (config / "plugins").mkdir(parents=True)
+        (config / "plugins" / "_oc-plugins.cfg").write_text(
+            "# Written by oc-plugin\n\n[oc_plugin_menu]\npath: %s/.menu.json\n\n[gcode_macro OC_PLUGINS]\n" % self.oc)
+        updater = up.PiUpdater(config_dir=str(config), repo=self.fs)
+        updater._needs.add("klipper")
+        updater.note_restart()
+        self.assertIn("klipper", json.loads((self.oc / ".restart.json").read_text()))
+
     def test_an_earlier_boot_is_forgotten(self):
         (self.oc / "plugins").mkdir()
         (self.oc / "plugins" / ".restart.json").write_text('{"boot": "old", "reboot": 5}')
