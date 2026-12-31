@@ -10,6 +10,7 @@ import tarfile
 import tempfile
 import time
 import unittest
+import urllib.request
 from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]

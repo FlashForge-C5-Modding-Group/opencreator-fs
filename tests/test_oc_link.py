@@ -9,6 +9,7 @@ import pathlib
 import shutil
 import socketserver
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -80,6 +81,22 @@ class TwoMachines(unittest.TestCase):
         c.request(method, path, body, {k.replace("_", "-"): v for k, v in headers.items()})
         r = c.getresponse()
         return r.status, r.read()
+
+
+class ServeTest(unittest.TestCase):
+    def test_the_server_starts_and_answers_without_what_only_commands_need(self):
+        code = ("import sys, threading; sys.path.insert(0, %r); import oc_serve; ol, oc = oc_serve.oc_link, oc_serve.oc_plugin\n"
+                "p = oc.Paths(); ol.save(p, {'key': 'ab' * 16}); server = ol.Server(p, oc, ('127.0.0.1', 0))\n"
+                "threading.Thread(target=server.serve_forever, daemon=True).start()\n"
+                "link = {'key': 'ab' * 16, 'address': '127.0.0.1', 'port': server.server_port}\n"
+                "other = 'sbc' if p.host == 'printer' else 'printer'\n"
+                "print(ol.call_json(link, other, 'GET', '/link/status')['host'] == p.host,\n"
+                "      [m for m in ('ssl', 'argparse', 'tarfile', 'tempfile', 'urllib.request') if sys.modules.get(m)])"
+                % str(MODULE.parent))
+        with tempfile.TemporaryDirectory() as tmp:
+            r = subprocess.run([sys.executable, "-B", "-c", code], env=dict(os.environ, OC_PLUGINS_DIR=tmp),
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=60)
+        self.assertEqual(r.stdout.strip(), "True []")
 
 
 class LinkTest(TwoMachines):
