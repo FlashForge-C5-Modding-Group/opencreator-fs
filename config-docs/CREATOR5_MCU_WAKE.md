@@ -11,7 +11,7 @@ cmd_mcu bootup
 
 ## Boot-stage wake: `startup/scripts/08-mcu-wake.sh`
 
-The heaterboard, eboard and levelboard come up in a resident boot stage after power-on and after every reset, including `FIRMWARE_RESTART`. Klipper can't connect until they are released. This script does that on the SoC. It is a shell port of the wake in `opencreator-tunnel/printer/c5_bridge.py`.
+The heaterboard, eboard and levelboard come up in a resident boot stage after power-on and after every reset, including `FIRMWARE_RESTART`. Klipper can't connect until they are released. This script does that on the SoC. The bridge of tunneled printers has the same wake (`printer-socat/c5_socat.py` in opencreator-tunnel).
 
 - It follows `/usr/data/opencreator/klipper/logs/printer.log`. When Klipper logs `mcu '<name>': Timeout on connect` for one of the boards, the identify went unanswered and the board needs waking.
 - It pauses Klipper (`SIGSTOP`) so the two don't share the UART, saves the port settings, runs the wake and puts the settings back. Then it resumes Klipper (`SIGCONT`), and Klipper's next connect attempt succeeds.

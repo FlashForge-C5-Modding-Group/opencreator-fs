@@ -1,7 +1,6 @@
 #!/bin/sh
 # Releases MCU boards from their boot stage whenever Klipper can't reach one
-# (power-on, FIRMWARE_RESTART). Port of c5_bridge.py's wake from
-# opencreator-tunnel; see config-docs/CREATOR5_MCU_WAKE.md.
+# (power-on, FIRMWARE_RESTART). See config-docs/CREATOR5_MCU_WAKE.md.
 
 LOG=/usr/data/logs/c5-mcu-wake.log
 PRINTER_LOG=/usr/data/opencreator/klipper/logs/printer.log
