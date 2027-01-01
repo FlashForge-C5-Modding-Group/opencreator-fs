@@ -23,8 +23,8 @@ Creator 5 Pro, from the stock boot script) underneath.
 - With bash, your own `~/.bash_profile` or `~/.bashrc` runs after this and can set a different `PS1`.
 - When `$HOME` isn't writable (root's `/root` is on the read-only root), bash history goes to
   `/usr/data/home/root/.bash_history`.
-- The logo uses Unicode block characters, so the terminal needs UTF-8 (Windows Terminal, PuTTY,
-  macOS and Linux terminals all default to it).
+- The logo uses Unicode block characters, so the terminal needs UTF-8 and a font that has them
+  (Windows Terminal, macOS and Linux terminals do; PuTTY misses some of them).
 
 ## Reverting to stock
 
