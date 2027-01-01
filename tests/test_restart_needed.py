@@ -32,9 +32,8 @@ class WarningTest(unittest.TestCase):
     def setUp(self):
         self.tmp = pathlib.Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.now, self.process = 100., 90.
-        for name, value in (("_uptime", lambda: self.now), ("_process_start", lambda: self.process),
-                            ("_boot_id", lambda: "b1"), ("PRINTER", str(self.tmp) + "/"),
+        self.now = 100.
+        for name, value in (("_boot_id", lambda: "b1"), ("PRINTER", str(self.tmp) + "/"),
                             ("OC_PLUGIN", str(self.tmp / "plugin-manager" / "oc-plugin"))):
             patch = mock.patch.object(menu, name, value)
             patch.start()
@@ -74,7 +73,7 @@ class WarningTest(unittest.TestCase):
         self.needs(reboot=1)
         warnings, dialog = self.look()
         self.assertIn("Restart the printer to finish", warnings[0])
-        self.assertIn("button Restart the printer|_OC_RESTART WHAT=reboot", dialog)
+        self.assertIn("button Restart the printer|_OC_RESTART|primary", dialog)
         self.assertEqual(self.look(), (warnings, ""))
         self.now = 300.                                         # Klipper alone was restarted: not enough
         self.start()
@@ -82,17 +81,13 @@ class WarningTest(unittest.TestCase):
         self.needs(boot="another", reboot=1)
         self.assertEqual(self.look(), ([], ""))
 
-    def test_a_restart_of_klipper(self):
+    def test_only_for_the_printer(self):
+        """OpenCreator#49: what an updater before this left for Klipper never went away."""
         self.look()
-        self.needs(config=1)
-        self.assertIn("WHAT=klipper", self.look()[1])
-        self.now = 300.
-        self.start()                                            # RESTART reads the configs again
+        self.needs(config=1, klipper=1)
         self.assertEqual(self.look(), ([], ""))
-        self.needs(klipper=1)                                   # but not Klipper's code
-        self.assertEqual(len(self.look()[0]), 1)
-        self.process = 290.
-        self.assertEqual(self.look()[0], [])
+        self.menu.waiting = ["moonraker"]                       # a plugin has its own dialog for that
+        self.assertEqual(self.look(), ([], ""))
 
     def test_not_over_a_print_or_a_calibration(self):
         self.look()
@@ -124,23 +119,13 @@ class WarningTest(unittest.TestCase):
     def test_an_sbc_says_it_for_the_printer_too(self):
         with mock.patch.object(menu, "OC_PLUGIN", "/home/pi/x/oc-plugin"):
             self.look()
-            self.needs(config=1)
             (self.tmp / "plugins" / ".printer-restart.json").write_text('{"need": "reboot"}')
             warnings, dialog = self.look()
-            self.assertEqual(len(warnings), 2)
+            self.assertEqual(len(warnings), 1)
             self.assertIn("printer was updated too", dialog)
-            self.assertIn("WHAT=klipper", dialog)
-            self.assertNotIn("WHAT=reboot", dialog)             # that would restart the SBC
+            self.assertNotIn("_OC_RESTART", dialog)             # that would restart the SBC
             (self.tmp / "plugins" / ".printer-restart.json").write_text('{"need": null}')
-            self.assertEqual(len(self.look()[0]), 1)
-
-    def test_a_plugin_waiting_for_a_restart(self):
-        self.look()
-        self.menu.waiting = ["moonraker"]
-        self.assertIn("OC_PLUGIN_RESTART", self.look()[1])
-        with mock.patch.object(self.menu, "_start"):
-            self.commands["OC_PLUGIN_RESTART"](mock.Mock(error=RuntimeError))
-        self.assertEqual(self.look()[0], [])
+            self.assertEqual(self.look()[0], [])
 
 
 class UpdaterNotesTest(unittest.TestCase):
@@ -165,26 +150,37 @@ class UpdaterNotesTest(unittest.TestCase):
         path = self.oc / "plugins" / ".restart.json"
         return set(json.loads(path.read_text())) if path.exists() else set()
 
-    def test_only_what_needs_it(self):
-        self.assertEqual(self.updated("mcu-flash/oc-mcu-flash", "fluidd/macros.json"), set())
-        self.assertEqual(self.updated("plugin-manager/oc_plugin.py"), {"boot", "klipper"})
-        self.assertEqual(self.updated("startup/scripts/10-klipper.sh"), {"boot", "klipper", "reboot"})
+    def test_only_what_the_printer_has_to_start_again(self):
+        for name in ("mcu-flash/oc-mcu-flash", "fluidd/macros.json", "plugin-manager/oc_plugin.py",
+                     "moonraker/opencreator_updates.py", "firmware/bootscreen", "startup/opencreator_updater.py",
+                     "startup/installer-version", "startup/commands/oc-switchscreen", "startup/login/banner.sh",
+                     "startup/scripts/99-opencreator-updater.sh", "tunneled/tunneled.sh"):
+            self.assertEqual(self.updated(name), set(), name)
+        for name in ("startup/startup.sh", "startup/scripts/10-klipper.sh", "startup/2d-engine/c5_2d.ko"):
+            self.assertEqual(self.updated(name), {"boot", "reboot"}, name)
+            (self.oc / "plugins" / ".restart.json").unlink()
+        os.chmod(str(self.oc / "tunneled" / "tunneled.sh"), 0o755)          # a tunneled printer
+        self.assertEqual(self.updated("tunneled/tunneled.sh"), {"boot", "reboot"})
 
-    def test_an_sbc_notes_it_where_its_klipper_looks(self):
-        config = self.tmp / "config"
-        self.assertIsNone(up.PiUpdater(config_dir=str(config), repo=self.fs).restart_dir)       # no plugins yet
-        (config / "plugins").mkdir(parents=True)
-        (config / "plugins" / "_oc-plugins.cfg").write_text(
-            "# Written by oc-plugin\n\n[oc_plugin_menu]\npath: %s/.menu.json\n\n[gcode_macro OC_PLUGINS]\n" % self.oc)
-        updater = up.PiUpdater(config_dir=str(config), repo=self.fs)
-        updater._needs.add("klipper")
-        updater.note_restart()
-        self.assertIn("klipper", json.loads((self.oc / ".restart.json").read_text()))
+    def test_an_unchanged_file_beside_it_does_not_count(self):
+        self.updated("startup/scripts/10-klipper.sh", "startup/installer-version")
+        (self.oc / "plugins" / ".restart.json").unlink()
+        self.assertEqual(self.updated("startup/installer-version"), set())
+
+    def test_klipper_gets_a_line_in_the_console(self):
+        said = []
+        self.s.respond = said.append
+        self.s._needs.add("klipper")
+        self.s.note_restart()
+        self.s.note_restart()
+        self.assertEqual(said, ["OpenCreator was updated. Restart Klipper to load it."])
+        self.assertFalse((self.oc / "plugins").exists())
 
     def test_an_earlier_boot_is_forgotten(self):
         (self.oc / "plugins").mkdir()
         (self.oc / "plugins" / ".restart.json").write_text('{"boot": "old", "reboot": 5}')
-        self.assertEqual(self.updated("plugin-manager/oc_plugin.py"), {"boot", "klipper"})
+        self.assertEqual(self.updated("startup/startup.sh"), {"boot", "reboot"})
+        self.assertNotIn("old", (self.oc / "plugins" / ".restart.json").read_text())
 
 
 @unittest.skipUnless(shutil.which("curl"), "needs curl")

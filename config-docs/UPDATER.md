@@ -200,10 +200,11 @@ The first run after install only notes the checkout's commit
 
 ### What has to restart
 
-The updater notes what an update needs in `plugins/.restart.json`, with the boot it was in and the
-seconds since that boot: `config` (configs were merged), `klipper` (Kalico or `plugin-manager`
-changed) or `reboot` (`startup`, `firmware`, `tunneled`, `moonraker`, nginx). `mcu-flash` and
-`fluidd` need nothing. `plugin-manager/oc_plugin_menu.py` in Klipper looks at it every 10 seconds:
+The updater only notes a restart of the printer, in `plugins/.restart.json` with the boot it was
+in: when `startup/startup.sh`, a script in `startup/scripts`, a kernel module or the nginx config
+changed, or `tunneled.sh` of a tunneled printer. Everything else is read when it's used, or is only
+for the next start anyway. For new configs or Kalico it says in the console to restart Klipper.
+`plugin-manager/oc_plugin_menu.py` in Klipper looks at the note every 10 seconds:
 
 - For as long as it's true there is a warning among Klipper's own (`configfile.warnings`), which
   Fluidd, Mainsail and HappyScreen show.

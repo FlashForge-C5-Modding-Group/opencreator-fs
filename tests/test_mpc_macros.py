@@ -51,6 +51,7 @@ def render(path, name, printer, params, rawparams=""):
 
 
 def render_print_start(printer, params):
+    printer = dict({"gcode": {"commands": {}}, "gcode_macro LINE_PURGE": {}}, **printer)
     output = []
     for line in render(START_CONFIG, "gcode_macro _C5_PRINT_START_AFTER_BOOT",
                        printer, params):
@@ -338,6 +339,20 @@ class PrintStartPurgeLineTests(unittest.TestCase):
         start = {"TOOL": "0", "HOTEND": "220"}
         start.update(params or {})
         return render_print_start(printer, start).count("LINE_PURGE")
+
+    def test_waits_over_the_purge_line_if_there_is_one(self):
+        printer = PrintStartUsedToolsTests().printer()
+        printer["output_pin purge"] = printer["output_pin flow_calibration"] = {"value": 0.}
+        printer["gcode"] = {"commands": {"FIRST_LAYER_AREA": {}}}
+        for parks, line, park in ((True, "1", "LINE_PURGE PARK=1"), (True, "0", "SMART_PARK"),
+                                  (False, "1", "SMART_PARK")):  # an edited, older LINE_PURGE would draw
+            with self.subTest(parks=parks, line=line):
+                printer["gcode_macro LINE_PURGE"] = {"parks": True} if parks else {}
+                out = render_print_start(printer, {"TOOL": "0", "HOTEND": "220", "PURGE_LINE": line})
+                heat = out.index("TEMPERATURE_WAIT SENSOR=extruder MINIMUM=218.0")
+                self.assertLess(out.index("FIRST_LAYER_AREA"), out.index(park))
+                self.assertLess(out.index(park), heat)
+                self.assertEqual("LINE_PURGE" in out[heat:], line == "1")
 
     def test_purge_line_has_its_own_switch(self):
         self.assertEqual(self.lines(purge=0., purge_line=1.), 1)
