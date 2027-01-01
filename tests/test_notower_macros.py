@@ -47,6 +47,15 @@ class NotowerArmingTests(unittest.TestCase):
                       if line.startswith(("AFC_SELECT_TOOL", "LINE_PURGE"))]
         self.assertGreater(armed, max(selections))
 
+    def test_print_start_and_stop_clear_a_stale_outside_flag(self):
+        # Next to the line that disarms notower: a cancelled print can leave
+        # the flag set, and the next print must not skip AFC's return
+        for name in ("C5_PRINT_START", "C5_PRINT_STOP"):
+            with self.subTest(macro=name):
+                text = section(START_CONFIG, "gcode_macro " + name)
+                self.assertIn(NOTOWER + "VARIABLE=armed VALUE=0\n"
+                              "  " + NOTOWER + "VARIABLE=outside VALUE=0", text)
+
     def test_purges_at_the_print_temperature_not_the_first_layer_one(self):
         out = start({"TOOL": "0", "TOOLS": "0", "USED_TOOLS": "0,2",
                      "HOTEND": "220", "HOTEND2": "240", "POOP": "1.5",
@@ -118,7 +127,7 @@ class NotowerPurgeTests(unittest.TestCase):
     def test_two_grams_of_pla_at_ten_cubic_mm_per_second(self):
         out = self.purge(150.0, grams=2.0, temps=[0.0, 230.0, 0.0, 0.0])
         # Heats at the bucket, so ooze lands there, then purges
-        self.assertEqual(out[:3], [
+        self.assertEqual(out[1:4], [
             "C5_MOVE_TO_PURGE_BUCKET SPEED=300 ACCEL=20000",
             "SET_HEATER_TEMPERATURE HEATER=extruder1 TARGET=230.0",
             "TEMPERATURE_WAIT SENSOR=extruder1 MINIMUM=228.0"])
@@ -133,15 +142,37 @@ class NotowerPurgeTests(unittest.TestCase):
         # straight line back to the print starts clear of the bucket corner
         first_move = next(i for i, line in enumerate(out) if line.startswith("G1 E"))
         self.assertLess(out.index("SET_FAN_SPEED FAN=fanM106 SPEED=1"), first_move)
-        self.assertEqual(out[-8:-1], ["G1 E-1.0 F1200",
+        self.assertEqual(out[-9:-2], ["G1 E-1.0 F1200",
                                       NOTOWER + "VARIABLE=seen VALUE=[1,1,1,1]",
                                       "SET_FAN_SPEED FAN=fanM106 SPEED=0.4",
                                       "C5_LEAVE_PURGE_BUCKET",
                                       "G90",
                                       "G1 X250.000 Y250.000 F18000",
                                       "RESTORE_GCODE_STATE NAME=OC_NOTOWER"])
+        self.assertEqual(out[-2], NOTOWER + "VARIABLE=outside VALUE=1")
         self.assertEqual(out[-1], NOTOWER + "VARIABLE=last VALUE=1")
         self.assertEqual([line for line in out if line.startswith(("G4", "M400"))], [])
+
+    def test_stay_outside_is_off_by_default(self):
+        state = notower_state()
+        self.assertEqual(state["stay_outside"], 0)
+        self.assertEqual(state["outside"], 0)
+
+    def test_purge_clears_outside_first_and_sets_it_after_leaving_the_bucket(self):
+        out = self.purge(230.0, grams=1.0, temps=[0.0, 230.0, 0.0, 0.0],
+                         outside=1)
+        flag = [line for line in out if "VARIABLE=outside" in line]
+        self.assertEqual(flag, [NOTOWER + "VARIABLE=outside VALUE=0",
+                                NOTOWER + "VARIABLE=outside VALUE=1"])
+        self.assertLess(out.index(flag[0]),
+                        out.index("C5_MOVE_TO_PURGE_BUCKET SPEED=300 ACCEL=20000"))
+        self.assertLess(out.index("RESTORE_GCODE_STATE NAME=OC_NOTOWER"),
+                        out.index(flag[1]))
+
+    def test_same_tool_again_leaves_outside_alone(self):
+        out = self.purge(230.0, grams=1.0, temps=[0.0, 230.0, 0.0, 0.0],
+                         seen=[0, 1, 0, 0], last=1, outside=1)
+        self.assertEqual([line for line in out if "outside" in line], [])
 
     def test_slicer_density_and_print_temperature_over_a_hotter_target(self):
         out = self.purge(245.0, grams=1.0, temps=[0.0, 230.0, 0.0, 0.0],
