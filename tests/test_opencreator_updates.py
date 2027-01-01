@@ -115,7 +115,7 @@ class SmallDownloadsTest(unittest.TestCase):
 
     def test_complete_checkouts_and_others_are_left_alone(self):
         short = ("--depth", "1")
-        for args, alias, channel, pinned in (((), "klipper", "dev", None), (short, "opencreator", "dev", None),
+        for args, alias, channel, pinned in (((), "klipper", "dev", None), (short, "timelapse", "dev", None),
                                              (short, "klipper", "stable", None), (short, "klipper", "dev", "12345678")):
             repo = self.checkout(*args, alias=alias)
             repo.channel, repo.pinned_commit = channel, pinned
@@ -123,6 +123,16 @@ class SmallDownloadsTest(unittest.TestCase):
             asyncio.run(repo.pull())
             self.assertEqual(repo.ran, ["fetch origin --prune --progress", "pull --progress"])
             shutil.rmtree(str(repo.src_path))
+
+    def test_opencreator_finds_its_version(self):
+        git(self.server, "tag", "0.3.0", "HEAD~3")
+        repo = self.checkout("--depth", "1", "--single-branch", alias="opencreator")
+        describe = lambda: git(repo.src_path, "describe", "--always", "--tags", "--long")
+        self.assertNotIn("0.3.0", describe())
+        asyncio.run(repo.fetch())
+        self.assertTrue(describe().startswith("0.3.0-3-g"), describe())
+        asyncio.run(repo.fetch())               # complete now: as Moonraker does it
+        self.assertEqual(repo.ran[-1], "fetch origin --prune --progress")
 
     def test_only_once_when_moonraker_restarts(self):
         before = self.deploy.GitRepo.fetch

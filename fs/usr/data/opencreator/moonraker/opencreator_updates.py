@@ -13,6 +13,10 @@
 # 27 MB, 93 s and 21 MB of memory where 2 MB, 7 s and 3 MB do. So only the last
 # DEPTH commits are fetched, and only of the branch in use.
 #
+# OpenCreator's own checkout starts like that too, and without the commit that has
+# the last release's tag its version is shown as 0.0.0. All of its history is only
+# 3 MB, so the first check gets that.
+#
 # This file is free software; you can redistribute it and/or modify it under
 # the terms of the GNU GPLv3 license.
 from __future__ import annotations
@@ -55,6 +59,13 @@ def small_downloads() -> None:
                 and self.src_path.joinpath(".git", "shallow").is_file())
 
     async def fetch(self) -> None:
+        if (self.alias == "opencreator"
+                and self.src_path.joinpath(".git", "shallow").is_file()):
+            self._verify_repo(check_remote=True)
+            async with self.git_operation_lock:
+                await self._run_git_cmd_async(
+                    f"fetch {self.git_remote} --prune --progress --unshallow")
+            return
         if not recent_only(self):
             return await self._oc_fetch()
         self._verify_repo(check_remote=True)
