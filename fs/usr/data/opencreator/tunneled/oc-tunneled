@@ -89,6 +89,7 @@ if [ -d "$BRIDGE" ]; then
             fi
         fi
         if [ -n "$bridge_changed" ]; then
+            rm -rf "$BRIDGE/modules"    # now in startup/usb-modules
             echo "socat bridge: updated from opencreator-tunnel $(git -C "$TUNNEL" rev-parse --short HEAD); reboot the printer to run it"
             sh /usr/data/opencreator/startup/restart-needed.sh
         else
