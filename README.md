@@ -22,11 +22,11 @@ them. Updated startup scripts take effect after a printer reboot. Details:
 
 ## Releases
 
-Every push to `main` gets one GitHub release and tag, numbered `0.3.x` in order
-(`0.3.0`, `0.3.1`, ...), however many commits it has. Its notes list every
+A push to `main` makes a GitHub release and tag only when its newest commit has
+`-newver` (or `--newver`) in its message, as its own word: `faster tool changes -newver`.
+They are numbered `0.3.x` in order (`0.3.0`, `0.3.1`, ...). The notes list every
 change since the last `0.2.x`, newest release first, each under its version (commits
-oldest first; a merge counts as one), without the `-nover` and `--urgent` markers.
-Other branches get no releases, and neither does a push whose newest commit has
-`-nover` (or `--nover`) in its message (as its own word, e.g. `fix typo -nover`); its commits
-are listed in the next release instead. `.github/workflows/release.yml` runs
+oldest first; a merge counts as one), without the `-newver` and `--urgent` markers.
+Commits pushed without `-newver` are listed in the next release, and printers get them
+either way. `.github/workflows/release.yml` runs
 `.github/scripts/release-per-push.sh` for this.

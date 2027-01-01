@@ -94,7 +94,7 @@ For each template it keeps a copy of the last version it applied, the **base**
    and the attempted merge, with `<<<<<<<` markers, goes beside it as `<file>.conflict`.
    Resolve it by hand, copy it over, and restart Klipper.
 6. **Urgent updates:** when a commit not yet applied has `--urgent` at the end of a line
-   of its message (`fix ... --urgent`, also `--urgent -nover`), a file that would conflict
+   of its message (`fix ... --urgent`; with a release, `fix ... -newver --urgent`), a file that would conflict
    (5., or no baseline below) takes the new template instead. A message that only
    mentions the flag mid-line doesn't count. Your copy is saved beside it as
    `<file>.mine`, and your `SAVE_CONFIG` block replaces the template's own. For fixes a

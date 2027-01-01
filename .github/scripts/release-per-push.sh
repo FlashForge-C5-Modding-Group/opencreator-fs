@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One 0.3.x GitHub release per push to main, see README.md "Releases".
+# A 0.3.x GitHub release for a push to main that asks for one, see README.md "Releases".
 set -euo pipefail
 
 head=${AFTER:?}
@@ -10,9 +10,9 @@ if [[ -n $(git tag --points-at "$head" -l "$prefix*") ]]; then
     echo "$head is already released"
     exit 0
 fi
-# -nover or --nover (like --urgent), as its own word
-if [[ $(git log -1 --format=%B "$head") =~ (^|[[:space:]])--?nover([[:space:]]|$) ]]; then
-    echo "$head has -nover, not released"
+# -newver or --newver, as its own word
+if ! [[ $(git log -1 --format=%B "$head") =~ (^|[[:space:]])--?newver([[:space:]]|$) ]]; then
+    echo "$head has no -newver, not released"
     exit 0
 fi
 
@@ -28,13 +28,13 @@ tag=$prefix$((last + 1))
 base=$(git tag -l "$before*" | grep -E "^${before//./\\.}[0-9]+$" | sort -t. -k3 -n | tail -n 1)
 
 # The notes list every change since 0.2.x, newest release first, each under its
-# version: this release's commits (a push of several, and any skipped with
-# -nover), then each earlier 0.3.x release's. One after a force push dropped the
-# last lists just the head. -nover and --urgent are
-# left out of the subjects.
+# version: every commit since the last release, then each earlier 0.3.x
+# release's. One after a force push dropped the last lists just the head.
+# -newver and --urgent are left out of the subjects, and so is the -nover of
+# commits up to January 2027, when a push made a release unless it had that.
 commits() {
     git log --first-parent --reverse --format='- %s (%h)' "$@" \
-        | sed -E 's/( --urgent| --?nover)+ \(([0-9a-f]+)\)$/ (\2)/'
+        | sed -E 's/( --urgent| --?newver| --?nover)+ \(([0-9a-f]+)\)$/ (\2)/'
 }
 {
     if (( last < 0 )); then
