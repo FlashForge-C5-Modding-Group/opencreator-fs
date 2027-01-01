@@ -79,6 +79,18 @@ class LinePurgeTests(unittest.TestCase):
         # Y260 is the end of the travel: a tool that sits 0.3 mm further can't get there
         self.assertEqual(moves(purge(5, 5, 250, 250, offset=.3)), [])
 
+    def test_it_retracts_between_the_line_and_the_move_away(self):
+        older = {k: v for k, v in SETTINGS.items() if not k.startswith(("purge_retract", "purge_unretract"))}
+        for settings, want, back in ((SETTINGS, "0.5", "0.3"), (older, "0.5", "0.3"),
+                                     (dict(SETTINGS, purge_retract=1.5), "1.5", "0.3"),
+                                     (dict(SETTINGS, purge_retract=0.2), "0.2", "0.2")):    # never more than it took
+            for case in ((100, 100, 150, 150), (50, 5, 150, 250)):     # along X, along Y
+                out = purge(*case, settings=settings)
+                at = out.index("G1 E-%s F2100" % want)
+                self.assertRegex(out[at - 1], r"^G1 [XY][\d.]+ E20")
+                self.assertRegex(out[at + 1], r"^G0 [XY]")
+                self.assertEqual(out[at + 2:at + 4], ["G1 E%s F2100" % back, "G92 E0"])
+
     def test_front_first_then_left(self):
         front = purge(100, 100, 150, 150)
         self.assertIn("G0 X115.0 Y90.0", front)
