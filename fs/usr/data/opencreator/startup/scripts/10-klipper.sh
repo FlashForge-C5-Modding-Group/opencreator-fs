@@ -60,11 +60,36 @@ remove_broken_c_helper() {
 }
 uptime_s() { cut -d. -f1 /proc/uptime; }  # the clock can jump at boot
 
+# Your own Klipper config: every .cfg in custom/klipper is included last, after
+# the plugins, so its values win over the shipped files without editing them.
+# Checked before every start, after the plugin manager has added its own line,
+# so ours stays below it. Nothing else in printer.cfg is changed: the new file
+# only replaces it once it's complete and on the disk, in case the power goes.
+custom_klipper() {
+    cfg=$OC/config/printer.cfg
+    inc='[include custom/klipper/*.cfg]'
+    mkdir -p "$OC/config/custom/klipper"
+    [ -f "$cfg" ] || return 0
+    grep -q '^\[include  *custom/klipper/\*\.cfg *\]' "$cfg" && return 0
+    # Above the SAVE_CONFIG block, as oc-plugin does; at the end without one
+    cp -p "$cfg" "$cfg.oc-new" && awk -v inc="$inc" '
+        !done && /^#\*# </ { if (prev !~ /^[[:space:]]*$/) print ""; print inc; print ""; done = 1 }
+        { print; prev = $0 }
+        END { if (!done) { if (prev !~ /^[[:space:]]*$/) print ""; print inc } }
+    ' "$cfg" > "$cfg.oc-new" &&
+        grep -qxF "$inc" "$cfg.oc-new" &&
+        [ "$(grep -vxF "$inc" "$cfg.oc-new" | grep .)" = "$(grep . "$cfg")" ] &&
+        sync && mv "$cfg.oc-new" "$cfg" &&
+        log_launcher "printer.cfg: added $inc"
+    rm -f "$cfg.oc-new"
+}
+
 QUICK_EXITS=0
 while true; do
     if [ -x "$KPY" ]; then
         # Plugin modules and configs, redone before every start (Fluidd updates plugins with git pull)
         [ -f "$PLUGINS" ] && sh "$PLUGINS" sync --only klipper >> "$LAUNCHER_LOG" 2>&1
+        custom_klipper
         log_launcher "Klippy is starting..."
         STARTED=$(uptime_s)
 
