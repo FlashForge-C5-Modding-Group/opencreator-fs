@@ -157,6 +157,19 @@ class MenusTest(unittest.TestCase):
         lines = run("_C5_COLD_PULL_DONE", printer(), T="0")
         self.assertLess(lines.index("SET_HEATER_TEMPERATURE HEATER=extruder TARGET=0"), lines.index("AFC_UNSELECT_TOOL"))
 
+    def test_level_save_homes_after_heat_and_soak_right_before_the_mesh(self):
+        # Even when already homed: the saved mesh is measured against this zero.
+        for homed in ("xyz", ""):
+            p = printer(pins={"bed_soak": 0}, homed=homed)
+            self.assertEqual(run("LEVEL_SAVE", p, BED="0", MINUTES="0"),
+                             ["G28", "BED_MESH_CALIBRATE PROFILE=default", "SAVE_CONFIG"])
+            self.assertEqual(run("LEVEL_SAVE", p, BED="60", MINUTES="0"),
+                             ["M190 S60.0", "G28", "BED_MESH_CALIBRATE PROFILE=default", "SAVE_CONFIG"])
+            self.assertEqual(run("LEVEL_SAVE", p, BED="60", MINUTES="5"),
+                             ["M190 S60.0", "C5_MISC_BED_SOAK_ON", "C5_BED_SOAK MINUTES=5.0",
+                              "C5_MISC_BED_SOAK_OFF", "G28", "BED_MESH_CALIBRATE PROFILE=default",
+                              "SAVE_CONFIG"])
+
     def test_calibration_menus_refuse_while_printing(self):
         for name in ("SHAPER_MENU", "SHAPER_GRAPH_MENU", "VFA_MENU", "VFA_GRAPH_MENU", "LEVEL_SAVE_MENU",
                      "TOOL_OFFSETS_MENU"):
