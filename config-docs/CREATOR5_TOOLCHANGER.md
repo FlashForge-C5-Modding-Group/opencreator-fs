@@ -879,6 +879,13 @@ flush on its clip. The pad is already set: start at step 4.
 - **Back to the shipped pad.**
   `C5_PURGE_WIPE X1=265.5 Y1=246 X2=267 Y2=258 PASSES=25 SPEED=4500`.
 
+## Nozzle Z at printing temperatures
+
+`C5_CALIBRATE_NOZZLE_TEMPS` saves `t<n>_nozzle_shifts` in `extruder.json`: a list
+of `[temperature, mm]` against the calibration's own 120 C. `C5_AUTO_NOZZLE_Z` and
+`C5_PRINT_Z_PLAN` use it for the print's `HOTEND`, in place of test.json's
+`tempOffset`.
+
 ## Nozzle Z during a print
 
 Print start runs `C5_PRINT_Z_PLAN`, which keeps each used tool's thermal Z
