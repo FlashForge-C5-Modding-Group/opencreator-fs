@@ -449,6 +449,9 @@ prepare multiple tools at startup, pass an explicit list such as
 `C5_PRINT_START TOOL=3 TOOLS=1,3 BED=60 HOTEND=220`; the selected `TOOL`
 must be in `TOOLS`. By default each listed tool uses `HOTEND`; pass
 `HOTEND0` through `HOTEND3` when their materials need different temperatures.
+All tool numbers in it are the slicer's: AFC's map says which lane, so which
+head, prints each. With ACE multiplexing they go past T3 (`TOOL=6 HOTEND6=270`),
+and of several filaments on one head the first one printed sets it up.
 Automatic virtual-SD startup prepares every tool the file uses: the initial
 tool from `TOOL`, the others from `USED_TOOLS`, each at its own first-layer
 temperature (`HOTEND0=`–`HOTEND3=`). Its MPC material setup covers all four

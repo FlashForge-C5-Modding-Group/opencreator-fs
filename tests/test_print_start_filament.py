@@ -178,6 +178,35 @@ class PrintStartMappingTests(unittest.TestCase):
                       'MATERIAL2="PLA Silk" USED_TOOLS="2,3" HOTEND="220"',
                       output)
 
+    def render_ace(self, params):
+        # ACE slots T0, T4, T5 and T6 into head 0, the other heads with their own
+        printer = {"AFC": {"lanes": ["lane1", "lane2", "lane3", "lane4", "extruder1", "extruder2"]}}
+        for lane, head, tool in (("lane1", 0, 0), ("lane2", 0, 4), ("lane3", 0, 5), ("lane4", 0, 6),
+                                 ("extruder1", 1, 1), ("extruder2", 2, 12)):
+            printer["AFC_lane " + lane] = {"map": ["T%d" % tool], "extruder": "extruder%d" % head}
+        output = macro_template(CONFIG, "C5_PRINT_START").render(
+            printer=printer, params=params, rawparams="")
+        return output[output.index("_C5_PRINT_START_AFTER_BOOT"):].splitlines()[0]
+
+    def test_numbers_past_the_heads_find_their_head(self):
+        self.assertEqual(
+            self.render_ace({"TOOL": "6", "HOTEND": "270", "MATERIAL6": "ASA", "USED_TOOLS": "6,12",
+                             "HOTEND12": "230", "POOP": "0.05"}),
+            '_C5_PRINT_START_AFTER_BOOT TOOL="0" HOTEND="270" MATERIAL0="ASA" USED_TOOLS="0,2" '
+            'HOTEND2="230" POOP="0.05"')
+
+    def test_first_filament_of_a_head_sets_it_up(self):
+        # T6 prints first; T0 and T4 come into the same head later
+        self.assertEqual(
+            self.render_ace({"TOOL": "6", "HOTEND": "270", "MATERIAL0": "PCTG", "MATERIAL4": "PLA",
+                             "MATERIAL6": "ASA", "USED_TOOLS": "0,1,4,6", "HOTEND0": "250",
+                             "HOTEND4": "220", "HOTEND1": "240"}),
+            '_C5_PRINT_START_AFTER_BOOT TOOL="0" HOTEND="270" MATERIAL0="ASA" USED_TOOLS="0,1" '
+            'HOTEND1="240"')
+
+    def test_unknown_numbers_are_left_to_the_check(self):
+        self.assertIn('TOOL="9" HOTEND9="200"', self.render_ace({"TOOL": "9", "HOTEND9": "200"}))
+
     def test_without_afc_nothing_moves(self):
         output = macro_template(CONFIG, "C5_PRINT_START").render(
             printer={}, params={"TOOL": "3", "HOTEND3": "240"}, rawparams="")
